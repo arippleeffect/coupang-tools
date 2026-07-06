@@ -1,4 +1,4 @@
-import { fetchQuantityInfo } from "@/modules/api/quantity-info";
+import { waitForQuantityInfo } from "@/modules/features/option-price/quantity-info-capture";
 import type { OptionPriceInfo, PriceValidationResult } from "@/types";
 
 /**
@@ -14,7 +14,8 @@ export async function validateOptionPrices(
   apiPrice: number,
 ): Promise<PriceValidationResult | null> {
   try {
-    const info = await fetchQuantityInfo(productId, vendorItemId);
+    const info = await waitForQuantityInfo(productId, vendorItemId);
+    if (!info) return null;
 
     const options: OptionPriceInfo[] = [];
 

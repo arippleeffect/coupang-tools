@@ -8,6 +8,7 @@ import { setupLazyProductInfo } from "@/modules/features/product-info";
 import { updateBanner, resetBanner } from "@/modules/features/banner";
 import { SELECTORS } from "@/modules/constants/selectors";
 import { showLoginToast } from "@/modules/features/login/login-handler";
+import { installQuantityInfoCapture } from "@/modules/features/option-price/quantity-info-capture";
 
 export default defineContentScript({
   matches: [
@@ -16,6 +17,9 @@ export default defineContentScript({
     "https://www.coupang.com/*",
   ],
   main(ctx) {
+    // MAIN world 인터셉터가 캡처하기 전에 리스너를 준비한다.
+    installQuantityInfoCapture();
+
     if (isCoupangProductUrl(location.href)) {
       setupLazyProductInfo();
     }

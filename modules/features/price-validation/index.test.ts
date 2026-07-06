@@ -1,14 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-// Coupang quantity-info 는 우리 통제 밖 외부(비관리) 의존성 → 네트워크 경계만 대역화한다.
-vi.mock("@/modules/api/quantity-info", () => ({
-  fetchQuantityInfo: vi.fn(),
+// Coupang quantity-info 는 우리 통제 밖 외부(비관리) 의존성 → 캡처 경계만 대역화한다.
+vi.mock("@/modules/features/option-price/quantity-info-capture", () => ({
+  waitForQuantityInfo: vi.fn(),
 }));
 
-import { fetchQuantityInfo } from "@/modules/api/quantity-info";
+import { waitForQuantityInfo } from "@/modules/features/option-price/quantity-info-capture";
 import { validateOptionPrices } from "./index";
 
-const mockFetch = vi.mocked(fetchQuantityInfo);
+const mockWait = vi.mocked(waitForQuantityInfo);
 
 function optionListResponse(finalPrices: string[]) {
   return {
@@ -31,11 +31,11 @@ function optionListResponse(finalPrices: string[]) {
 
 describe("옵션 가격 검증", () => {
   beforeEach(() => {
-    mockFetch.mockReset();
+    mockWait.mockReset();
   });
 
   it("옵션가가 모두 같아도 옵션 목록을 반환한다(폴백 계산용)", async () => {
-    mockFetch.mockResolvedValue(
+    mockWait.mockResolvedValue(
       optionListResponse(["24,900원", "24,900원"]) as never,
     );
 
@@ -46,7 +46,7 @@ describe("옵션 가격 검증", () => {
   });
 
   it("옵션가가 상이하면 차이 플래그와 옵션 목록을 함께 반환한다", async () => {
-    mockFetch.mockResolvedValue(
+    mockWait.mockResolvedValue(
       optionListResponse(["10,580원", "14,520원"]) as never,
     );
 
@@ -57,7 +57,7 @@ describe("옵션 가격 검증", () => {
   });
 
   it("품절 옵션은 제외되어 나머지 재고 옵션이 동일가면 가격 차이로 판정하지 않는다", async () => {
-    mockFetch.mockResolvedValue({
+    mockWait.mockResolvedValue({
       price: {},
       moduleData: [
         {
@@ -89,7 +89,7 @@ describe("옵션 가격 검증", () => {
   });
 
   it("moduleData 가 비어 옵션을 하나도 못 얻으면 null 을 반환한다", async () => {
-    mockFetch.mockResolvedValue({ price: {}, moduleData: [] } as never);
+    mockWait.mockResolvedValue({ price: {}, moduleData: [] } as never);
 
     const result = await validateOptionPrices("7118759594", "84982224106", 24900);
 
