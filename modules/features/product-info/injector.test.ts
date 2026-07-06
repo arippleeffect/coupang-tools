@@ -1,0 +1,122 @@
+import { describe, it, expect, afterEach } from "vitest";
+import { injectProductInfoAfterHeader } from "./injector";
+
+// injector 는 실제 document.querySelector(".prod-atf-contents") 를 앵커로 쓴다.
+function setupRoot(): void {
+  document.body.innerHTML =
+    '<div class="prod-atf-contents"><header>h</header></div>';
+}
+
+afterEach(() => {
+  document.body.innerHTML = "";
+});
+
+describe("injectProductInfoAfterHeader 매출 숨김/표시 렌더", () => {
+  it("revenueHidden=true 이면 경고 마크업을 렌더하고 매출 숫자를 숨긴다", () => {
+    setupRoot();
+
+    injectProductInfoAfterHeader({
+      productId: "123",
+      salesLast28d: 10,
+      revenueHidden: true,
+      totalSales: undefined,
+    });
+
+    const banner = document.querySelector(".ct-prodinfo");
+    expect(banner).not.toBeNull();
+    const html = banner!.innerHTML;
+    expect(html).toContain("ct-price-warn");
+    expect(html).toContain("정확한 매출가를 알 수 없음");
+    expect(html).not.toContain("ct-revenue-display");
+  });
+
+  it("revenueHidden=false 이면 ct-revenue-display 로 매출 숫자를 렌더한다", () => {
+    setupRoot();
+
+    injectProductInfoAfterHeader({
+      productId: "123",
+      salesLast28d: 10,
+      revenueHidden: false,
+      totalSales: "16,000원",
+    });
+
+    const banner = document.querySelector(".ct-prodinfo");
+    expect(banner).not.toBeNull();
+    const html = banner!.innerHTML;
+    expect(html).toContain("ct-revenue-display");
+    expect(html).toContain("16,000원");
+    expect(html).not.toContain("ct-price-warn");
+  });
+
+  it("revenueHidden=false 면 priceValidation.hasPriceDifference=true 여도 매출 숫자를 렌더한다", () => {
+    setupRoot();
+
+    injectProductInfoAfterHeader({
+      productId: "123",
+      salesLast28d: 10,
+      revenueHidden: false,
+      totalSales: "16,000원",
+      priceValidation: {
+        hasPriceDifference: true,
+        options: [],
+        lowestPrice: 0,
+        lowestItemId: 0,
+        apiPrice: 0,
+      },
+    });
+
+    const banner = document.querySelector(".ct-prodinfo");
+    expect(banner).not.toBeNull();
+    const html = banner!.innerHTML;
+    expect(html).toContain("ct-revenue-display");
+    expect(html).toContain("16,000원");
+    expect(html).not.toContain("ct-price-warn");
+  });
+});
+
+describe("injectProductInfoAfterHeader 매출 숨김 사유별 문구", () => {
+  it("사유가 PRICE_DIFF 이면 옵션 판매가 상이 문구를 렌더한다", () => {
+    setupRoot();
+
+    injectProductInfoAfterHeader({
+      productId: "123",
+      salesLast28d: 10,
+      revenueHidden: true,
+      revenueHiddenReason: "PRICE_DIFF",
+    });
+
+    const tooltip = document.querySelector(".ct-warn-tooltip");
+    expect(tooltip?.textContent).toContain("판매가가 상이");
+  });
+
+  it("사유가 NO_DATA 이면 가격 상이로 단정하지 않는 중립 문구를 렌더한다", () => {
+    setupRoot();
+
+    injectProductInfoAfterHeader({
+      productId: "123",
+      salesLast28d: 10,
+      revenueHidden: true,
+      revenueHiddenReason: "NO_DATA",
+    });
+
+    const tooltip = document.querySelector(".ct-warn-tooltip");
+    expect(tooltip?.textContent).not.toContain("상이");
+  });
+});
+
+describe("injectProductInfoAfterHeader XSS 방어", () => {
+  it("brandName 에 마크업이 들어와도 실행 가능한 요소로 주입하지 않는다", () => {
+    setupRoot();
+
+    injectProductInfoAfterHeader({
+      productId: "123",
+      brandName: '<img src=x onerror="alert(1)">',
+      salesLast28d: 10,
+      revenueHidden: false,
+      totalSales: "1,000원",
+    });
+
+    const banner = document.querySelector(".ct-prodinfo");
+    expect(banner!.querySelector("img")).toBeNull();
+  });
+});

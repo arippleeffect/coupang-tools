@@ -1,0 +1,3 @@
+<script>
+  self.__next_f.push([1, "{\"atfData\":{\"options\":{\"attributeVendorItemMap\":{\"900:1001\":{\"item\":null,\"vendorItem\":null,\"itemId\":99999999101,\"vendorItemId\":11111111201,\"itemName\":\"쿠폰 없는 재고 옵션, 그레이\",\"soldOut\":false,\"apiUrlMap\":{\"addToCartUrl\":\"coupang://addCart?itemId=99999999101&productId=9386274081&vendorItemId=11111111201&sourceType=offerDetail&price=12000&sdpVisitKey=&isLoser=false&offerStatus=NEW\",\"shippingConsolidationUrl\":null},\"quantityBase\":[{\"price\":{\"salePrice\":\"12,000\",\"finalPrice\":\"11,500\"}}]}}}}}"])
+</script>

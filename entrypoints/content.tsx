@@ -89,7 +89,7 @@ function createRetryHandler(store: ProductStore, ctx: any) {
           sales: response.salesLast28d,
           totalSales: calculateTotalSales(
             response.salesLast28d,
-            response.salePrice,
+            product.listCardPrice,
           ),
           rate: calculateRate(response.pvLast28Day, response.salesLast28d),
         },
