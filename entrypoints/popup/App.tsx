@@ -180,8 +180,10 @@ function App() {
             </span>
           </div>
           <div className="info-row">
-            <span className="info-label">이메일</span>
-            <span className="info-value">{license?.email || "-"}</span>
+            <span className="info-label">
+              {license?.system === "A" ? "이메일" : "아이디"}
+            </span>
+            <span className="info-value">{license?.identifier || "-"}</span>
           </div>
         </div>
         <button className="btn btn-secondary" onClick={openLicensePage}>

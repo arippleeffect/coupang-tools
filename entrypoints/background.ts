@@ -36,7 +36,10 @@ async function callValidationAPI(license: LicenseInfo): Promise<LicenseCheckResu
   try {
     const deviceId = await getOrCreateDeviceId();
 
-    const response = await fetch(`${SUPABASE_URL}/functions/v1/license-check`, {
+    const checkEndpoint =
+      license.system === "A" ? "license-check" : "student-license-check";
+
+    const response = await fetch(`${SUPABASE_URL}/functions/v1/${checkEndpoint}`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${SUPABASE_KEY}`,
@@ -85,8 +88,15 @@ async function validateLicenseOnAction(): Promise<LicenseCheckResult> {
     const result = await callValidationAPI(license);
 
     if (!result.valid) {
-      // DEVICE_MISMATCH 또는 SUSPENDED인 경우 로컬 라이선스 정리
-      if (result.reason === "DEVICE_MISMATCH" || result.reason === "SUSPENDED") {
+      // 서버가 라이선스 무효/부재/정지를 확정한 경우 로컬 라이선스 정리 → 활성화 화면으로 복귀.
+      // INTERNAL_ERROR는 네트워크 오류에도 반환되므로 제외(오프라인 시 정상 사용자 로그아웃 방지).
+      if (
+        result.reason === "DEVICE_MISMATCH" ||
+        result.reason === "SUSPENDED" ||
+        result.reason === "NOT_FOUND" ||
+        result.reason === "INVALID_REQUEST" ||
+        result.reason === "INACTIVE"
+      ) {
         await removeLicense();
       }
     }
@@ -209,7 +219,7 @@ export default defineBackground(() => {
         | { type: MESSAGE_TYPE.LICENSE_CHECK }
         | {
             type: MESSAGE_TYPE.LICENSE_ACTIVATE;
-            email: string;
+            identifier: string;
             licenseKey: string;
             confirm?: boolean;
           }
@@ -239,9 +249,9 @@ export default defineBackground(() => {
         }
 
         if (msg.type === MESSAGE_TYPE.LICENSE_ACTIVATE) {
-          const { email, licenseKey, confirm: confirmed } = msg as {
+          const { identifier, licenseKey, confirm: confirmed } = msg as {
             type: MESSAGE_TYPE.LICENSE_ACTIVATE;
-            email: string;
+            identifier: string;
             licenseKey: string;
             confirm?: boolean;
           };
@@ -249,7 +259,7 @@ export default defineBackground(() => {
           const deviceId = await getOrCreateDeviceId();
 
           const response = await activateLicense({
-            email,
+            identifier,
             licenseKey,
             deviceId,
             confirm: confirmed,
@@ -270,6 +280,7 @@ export default defineBackground(() => {
             const response = await deactivateLicense({
               activationToken: license.activationToken,
               deviceId,
+              system: license.system,
             });
 
             if (response.ok) {

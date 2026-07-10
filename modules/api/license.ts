@@ -10,27 +10,67 @@ const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_KEY;
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 
 /**
+ * 입력값으로 라이선스 시스템 판별 순수함수
+ * - `@` 포함 → System A(이메일)
+ * - `@` 없음 → System B(아이디)
+ * @param input - 판별할 식별자 문자열
+ * @returns "A" | "B"
+ */
+export function detectSystem(input: string): "A" | "B" {
+  return input.includes("@") ? "A" : "B";
+}
+
+/**
+ * 식별자(이메일 또는 아이디) 검증 순수함수
+ * - trim 후 빈 값이면 거부
+ * - System B(아이디)는 64자 초과 시 거부
+ * - System A(이메일)는 254자 초과 시 거부 (그 외 형식은 서버가 검증)
+ * @param input - 검증할 식별자 문자열
+ * @returns 검증 통과 여부와 실패 시 메시지
+ */
+export function validateIdentifier(input: string): { ok: boolean; message?: string } {
+  const t = input.trim();
+  if (!t) {
+    return { ok: false, message: "이메일 또는 아이디를 입력해주세요." };
+  }
+  if (detectSystem(t) === "A") {
+    if (t.length > 254) {
+      return { ok: false, message: "이메일이 너무 깁니다." };
+    }
+  } else if (t.length > 64) {
+    return { ok: false, message: "아이디가 너무 깁니다." };
+  }
+  return { ok: true };
+}
+
+/**
  * 라이선스 활성화
- * @param request - 이메일, 라이선스 키, deviceId를 포함하는 활성화 요청
+ * @param request - 아이디, 라이선스 키, deviceId를 포함하는 활성화 요청
  * @returns 활성화 결과 및 라이선스 정보
  */
 export async function activateLicense(
   request: LicenseActivateRequest,
 ): Promise<LicenseActivateResponse> {
-  const { email, licenseKey, deviceId, confirm: confirmed } = request;
+  const { identifier, licenseKey, deviceId, confirm: confirmed } = request;
 
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (!emailRegex.test(email)) {
+  const validation = validateIdentifier(identifier);
+  if (!validation.ok) {
     return {
       ok: false,
-      message: "올바른 이메일 형식이 아닙니다.",
-      error: "INVALID_EMAIL",
+      message: validation.message,
+      error: "INVALID_LOGIN_ID",
     };
   }
 
+  const system = detectSystem(identifier);
+  const activateEndpoint =
+    system === "A" ? "activate-license" : "student-license-activate";
+  const identifierBody =
+    system === "A" ? { email: identifier } : { lmsLoginId: identifier };
+
   try {
     const response = await fetch(
-      `${SUPABASE_URL}/functions/v1/activate-license`,
+      `${SUPABASE_URL}/functions/v1/${activateEndpoint}`,
       {
         method: "POST",
         headers: {
@@ -39,7 +79,7 @@ export async function activateLicense(
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          email,
+          ...identifierBody,
           licenseKey,
           deviceId,
           ...(confirmed && { confirm: true }),
@@ -61,7 +101,7 @@ export async function activateLicense(
         if (response.status === 404) {
           errorMessage =
             errorData.message ||
-            "라이선스를 찾을 수 없습니다. 이메일과 라이선스 키를 확인해주세요.";
+            "라이선스를 찾을 수 없습니다. 아이디와 라이선스 키를 확인해주세요.";
           errorCode = "LICENSE_NOT_FOUND";
         } else if (response.status === 403) {
           errorMessage =
@@ -138,13 +178,14 @@ export async function activateLicense(
       return {
         ok: false,
         message:
-          "유효하지 않은 라이선스 키입니다. 이메일과 라이선스 키를 확인해주세요.",
+          "유효하지 않은 라이선스 키입니다. 아이디와 라이선스 키를 확인해주세요.",
         error: "INVALID_LICENSE",
       };
     }
 
     const licenseInfo: LicenseInfo = {
-      email,
+      identifier,
+      system,
       activationToken: data.activation_token,
       status: "ACTIVE",
       activatedAt: new Date().toISOString(),
@@ -176,9 +217,12 @@ export async function activateLicense(
 export async function deactivateLicense(
   request: LicenseDeactivateRequest,
 ): Promise<LicenseDeactivateResponse> {
+  const deactivateEndpoint =
+    request.system === "A" ? "deactivate-license" : "student-license-deactivate";
+
   try {
     const response = await fetch(
-      `${SUPABASE_URL}/functions/v1/deactivate-license`,
+      `${SUPABASE_URL}/functions/v1/${deactivateEndpoint}`,
       {
         method: "POST",
         headers: {

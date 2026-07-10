@@ -204,15 +204,18 @@ export type CoupangProduct = {
 
 export type LicenseStatus = "ACTIVE" | "INACTIVE" | "EXPIRED" | "INVALID" | "SUSPENDED";
 
+export type LicenseSystem = "A" | "B";
+
 export type LicenseInfo = {
-  email: string;
+  identifier: string;
+  system: LicenseSystem;
   activationToken: string;
   status: LicenseStatus;
   activatedAt?: string;
 };
 
 export type LicenseActivateRequest = {
-  email: string;
+  identifier: string;
   licenseKey: string;
   deviceId: string;
   confirm?: boolean;
@@ -223,6 +226,7 @@ export type LicenseActivateResponse = {
   license?: LicenseInfo;
   message?: string;
   error?: string;
+  reason?: LicenseCheckResult["reason"];
   deviceChangeCount?: number;
   maxAllowed?: number;
   warning?: {
@@ -236,6 +240,7 @@ export type LicenseActivateResponse = {
 export type LicenseDeactivateRequest = {
   activationToken: string;
   deviceId: string;
+  system: LicenseSystem;
 };
 
 export type LicenseDeactivateResponse = {

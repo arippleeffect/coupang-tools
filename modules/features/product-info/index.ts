@@ -84,7 +84,7 @@ export async function injectLicenseRequiredBanner() {
     btn.style.background = "#3b82f6";
   };
   btn.onclick = () => {
-    const licensePageUrl = browser.runtime.getURL("license.html");
+    const licensePageUrl = browser.runtime.getURL("/license.html");
     window.open(licensePageUrl, "_blank");
   };
 
