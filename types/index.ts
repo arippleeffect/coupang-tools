@@ -137,6 +137,24 @@ export type PriceValidationResult = {
   apiPrice: number;
 };
 
+// __next_f(RSC flight data) 전용 옵션가 타입. quantity-info API 형인 OptionPriceInfo 와 별개다.
+export type OptionPrice = {
+  itemId: number;
+  vendorItemId: number;
+  salePrice: number;
+  couponPrice: number;
+  finalPrice?: number;
+  soldOut: boolean;
+  optionName?: string;
+};
+
+export type PriceComparison = {
+  allSalePriceEqual: boolean;
+  allCouponPriceEqual: boolean;
+  calculable: boolean;
+  options: OptionPrice[];
+};
+
 type ProductData = {
   brandName: string;
   pv: number;
@@ -153,6 +171,7 @@ export type ProductState = {
   vendorItemId?: string;
   status: ProductStatus;
   type: ProductType;
+  listCardPrice?: number;
   data?: ProductData;
 };
 

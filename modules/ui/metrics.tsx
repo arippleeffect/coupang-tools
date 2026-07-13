@@ -30,9 +30,6 @@ export function Loading() {
 }
 
 export function Complete({ p }: { p: ProductState }) {
-  const pv = p.data?.priceValidation;
-  const hasWarning = pv?.hasPriceDifference === true;
-
   return (
     <div className="wrap" onClick={(e) => { e.stopPropagation(); e.preventDefault(); }} onDragStart={(e) => e.preventDefault()} draggable={false}>
       <div className="metric">
@@ -72,20 +69,9 @@ export function Complete({ p }: { p: ProductState }) {
       <div className="metric">
         <span className="label">매출</span>
         <span className="ct-metric-value-group">
-          {hasWarning ? (
-            <span className="ct-price-warn-icon">
-              &#9888;
-              <span className="value ct-unknown-sales">정확한 매출가를 알 수 없음</span>
-              <span className="ct-warn-tooltip">
-                옵션별 판매가가 상이하여 정확한 매출 금액 산출이 불가능함<br />
-                판매량 지표를 참고하여 매출 규모를 유추할 수 있음
-              </span>
-            </span>
-          ) : (
-            <span className="value chip sales">
-              {formatCurrencyKRW(p.data?.totalSales)}
-            </span>
-          )}
+          <span className="value chip sales">
+            {formatCurrencyKRW(p.data?.totalSales)}
+          </span>
         </span>
       </div>
       <div className="sub">최근 28일 기준</div>

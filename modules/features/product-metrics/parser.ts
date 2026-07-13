@@ -64,9 +64,28 @@ export function liElementsToProducts(
       productName,
       status: "LOADING",
       type,
+      listCardPrice: parseListCardPrice(el) ?? undefined,
       data: undefined,
     };
   }) as ProductState[];
+}
+
+/**
+ * 리스트 카드 DOM에서 화면에 보이는 메인 볼드 최종 판매가를 파싱
+ * @param li - 상품 카드 li 요소
+ * @returns 최종 판매가(원) 또는 파싱 불가 시 null
+ */
+export function parseListCardPrice(li: HTMLElement): number | null {
+  const nodes = li.querySelectorAll(
+    '[class*="PriceArea_priceArea__"] [class~="fw-font-bold"][class*="fw-text-[20px]"]:not(.fw-line-through)'
+  );
+  if (nodes.length !== 1) return null;
+
+  const cleaned = (nodes[0].textContent ?? "").replace(/[^0-9]/g, "");
+  if (!cleaned) return null;
+
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : null;
 }
 
 /**
