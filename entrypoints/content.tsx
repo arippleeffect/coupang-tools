@@ -9,6 +9,7 @@ import { handleVendorReturnExport } from "@/modules/features/excel-export";
 import { updateBanner, resetBanner } from "@/modules/features/banner";
 import { SELECTORS } from "@/modules/constants/selectors";
 import { showLoginToast } from "@/modules/features/login/login-handler";
+import { installQuantityInfoCapture } from "@/modules/features/option-price/quantity-info-capture";
 
 export default defineContentScript({
   matches: [
@@ -17,6 +18,9 @@ export default defineContentScript({
     "https://www.coupang.com/*",
   ],
   main(ctx) {
+    // MAIN world 인터셉터가 캡처하기 전에 리스너를 준비한다.
+    installQuantityInfoCapture();
+
     if (isCoupangProductUrl(location.href)) {
       setupLazyProductInfo();
     }
@@ -95,7 +99,7 @@ function createRetryHandler(store: ProductStore, ctx: any) {
           sales: response.salesLast28d,
           totalSales: calculateTotalSales(
             response.salesLast28d,
-            response.salePrice,
+            product.listCardPrice,
           ),
           rate: calculateRate(response.pvLast28Day, response.salesLast28d),
         },

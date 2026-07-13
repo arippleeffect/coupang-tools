@@ -1,4 +1,4 @@
-import { fetchQuantityInfo } from "@/modules/api/quantity-info";
+import { waitForQuantityInfo } from "@/modules/features/option-price/quantity-info-capture";
 import type { OptionPriceInfo, PriceValidationResult } from "@/types";
 
 /**
@@ -14,7 +14,8 @@ export async function validateOptionPrices(
   apiPrice: number,
 ): Promise<PriceValidationResult | null> {
   try {
-    const info = await fetchQuantityInfo(productId, vendorItemId);
+    const info = await waitForQuantityInfo(productId, vendorItemId);
+    if (!info) return null;
 
     const options: OptionPriceInfo[] = [];
 
@@ -85,14 +86,13 @@ export async function validateOptionPrices(
       }
     }
 
-    // 옵션이 2개 미만이면 비교 불가
-    if (options.length < 2) return null;
+    // 옵션을 하나도 못 얻으면 판정 불가
+    // (동일가여도 옵션을 반환한다: __next_f 폴백 매출 계산의 소스로 쓰이므로)
+    if (options.length === 0) return null;
 
-    // 옵션 간 가격 차이 확인
+    // 옵션 간 가격 차이 확인(옵션 1개면 차이 없음)
     const prices = new Set(options.map((o) => o.salePrice));
     const hasPriceDifference = prices.size > 1;
-
-    if (!hasPriceDifference) return null;
 
     const lowestOption = options.reduce((min, o) =>
       o.salePrice < min.salePrice ? o : min,

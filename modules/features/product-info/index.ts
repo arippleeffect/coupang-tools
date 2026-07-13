@@ -22,6 +22,16 @@ import { isLoginRequiredError } from "@/modules/features/login/login-handler";
 import { showErrorToast } from "./toast-error";
 import { validateLicenseOnAction } from "@/modules/core/license-validator";
 import { validateOptionPrices } from "@/modules/features/price-validation";
+import { getInPageOptionPrices } from "@/modules/features/option-price/in-page-source";
+import {
+  decideDetailRevenue,
+  decideDetailRevenueWithSources,
+} from "@/modules/features/option-price/parser";
+import { RequestTokenController } from "./request-token";
+
+// soft-nav(hashchange/popstate/MutationObserver/reMount)로 상품이 바뀌면
+// 이전 in-flight 요청의 응답이 현재 화면에 주입되지 않도록 하는 모듈 스코프 가드.
+const requestToken = new RequestTokenController();
 
 async function injectLicenseRequiredBanner() {
   const root = document.querySelector(SELECTORS.PRODUCT_DETAIL_CONTAINER);
@@ -85,15 +95,29 @@ async function injectLicenseRequiredBanner() {
 }
 
 export async function fetchAndInjectProductInfo(pid: string) {
+  const token = requestToken.next();
   try {
     const matched = await fetchSingleProduct(pid);
 
+    // fetch 대기 중 soft-nav 로 다른 상품 요청이 시작됐으면 이 응답은 스테일 →
+    // 현재 화면(다른 상품)에 주입 금지. (스테일 A 응답을 B 화면에 주입하면
+    // B 가격 × A 판매량 = 재무 수치 오표시)
+    if (!requestToken.isLatest(token)) return;
+
     const rateText = calculateRate(matched.pvLast28Day, matched.salesLast28d);
-    const totalSalesValue =
-      typeof matched.salesLast28d === "number" &&
-      typeof matched.salePrice === "number"
-        ? formatCurrencyKRW(matched.salesLast28d * matched.salePrice)
-        : "-";
+
+    // 상세 매출을 __next_f couponPrice 기반으로 1차 렌더 전에 동기 결정
+    // (options 0개 / soft-nav pid 불일치 / couponPrice 상이 → 숨김 → '-')
+    // 옵션 스코핑 기준을 이 요청의 상품(matched.productId)으로 고정해
+    // salesLast28d(matched) 와 옵션 가격을 동일 상품으로 맞춘다.
+    // (pid 는 itemId 일 수 있어 addToCartUrl productId 스코핑과 형식이 어긋남)
+    const currentPid = String(matched.productId);
+    const options = getInPageOptionPrices(currentPid);
+    const decision = decideDetailRevenue(options, matched.salesLast28d, false);
+    const revenueHidden = decision.hidden;
+    const totalSalesValue = revenueHidden
+      ? undefined
+      : formatCurrencyKRW(decision.revenue);
 
     // 먼저 기본 지표 렌더링
     injectProductInfoAfterHeader({
@@ -103,6 +127,8 @@ export async function fetchAndInjectProductInfo(pid: string) {
       pvLast28Day: matched?.pvLast28Day,
       salesLast28d: matched?.salesLast28d,
       rateText,
+      revenueHidden,
+      revenueHiddenReason: decision.reason,
       totalSales: totalSalesValue,
     });
 
@@ -112,23 +138,36 @@ export async function fetchAndInjectProductInfo(pid: string) {
     if (productId && vendorItemId && typeof matched.salePrice === "number") {
       validateOptionPrices(productId, vendorItemId, matched.salePrice).then(
         (priceValidation) => {
-          if (priceValidation?.hasPriceDifference) {
-            // 가격 차이 발견 시 매출 숨기고 재렌더링
-            injectProductInfoAfterHeader({
-              productId: String(pid),
-              itemId: matched.itemId,
-              brandName: matched?.brandName,
-              pvLast28Day: matched?.pvLast28Day,
-              salesLast28d: matched?.salesLast28d,
-              rateText,
-              totalSales: undefined,
-              priceValidation,
-            });
-          }
+          // 검증 대기 중 soft-nav 로 다른 상품 요청이 시작됐으면 스테일 → 재렌더 금지
+          if (!requestToken.isLatest(token)) return;
+          // 1차 in-page __next_f 옵션이 있으면 그걸로(couponPrice) 계산하고,
+          // 없으면(soft-nav 등) network quantity-info 옵션가로 폴백 계산한다.
+          const finalDecision = decideDetailRevenueWithSources(
+            options,
+            priceValidation?.options ?? null,
+            matched.salesLast28d,
+          );
+          injectProductInfoAfterHeader({
+            productId: String(pid),
+            itemId: matched.itemId,
+            brandName: matched?.brandName,
+            pvLast28Day: matched?.pvLast28Day,
+            salesLast28d: matched?.salesLast28d,
+            rateText,
+            revenueHidden: finalDecision.hidden,
+            revenueHiddenReason: finalDecision.reason,
+            priceValidation: priceValidation ?? undefined,
+            totalSales: finalDecision.hidden
+              ? undefined
+              : formatCurrencyKRW(finalDecision.revenue),
+          });
         },
       );
     }
   } catch (e: any) {
+    // 스테일 요청의 에러 UI(실패/로그인/토스트)가 현재 상품 화면을 덮지 않도록 가드
+    if (!requestToken.isLatest(token)) return;
+
     if (isLoginRequiredError(e)) {
       injectLoginRequiredProductInfo();
       return;
@@ -145,6 +184,40 @@ export async function fetchAndInjectProductInfo(pid: string) {
       e.message || e.error || "상품 정보를 불러오는 중 오류가 발생했습니다",
     );
   }
+}
+
+/**
+ * 초기화 async gap(waitForElement + validateLicenseOnAction) 동안 리스너가 아직
+ * 등록되지 않은 구간에서 soft-nav 로 URL 이 바뀌었을 수 있으므로, 주입/요청 직전
+ * 재확인한 currentId 를 기준으로 진행할 상품 id 를 결정하는 순수 헬퍼.
+ * - currentId 가 없으면(상품 페이지 이탈) null 을 반환해 진행을 중단한다.
+ * - currentId 가 있으면 캡처했던 capturedId 와 같든 다르든 항상 최신 currentId 를 쓴다.
+ *   → gap 동안 A→B 로 바뀌었으면 옛 A 가 아니라 최신 B 로 fetch 해 A 매출이 B 화면에
+ *     노출되는 것을 막는다.
+ */
+export function resolveInitialProductId(
+  capturedId: string | null,
+  currentId: string | null,
+): string | null {
+  void capturedId;
+  if (!currentId) return null;
+  return currentId;
+}
+
+/**
+ * 쿠팡(Next.js) 정방향 상품 이동은 history.pushState 라 hashchange/popstate 가 뜨지
+ * 않고 MutationObserver 만 발화한다. 이 콜백에서 ensure() 의 150ms 디바운스 밖으로
+ * 동기 감지해 이전 in-flight 요청을 즉시 무효화할지 판정하는 순수 헬퍼.
+ * - syncId(현재 URL 상품 id)가 마지막 렌더한 상품과 다르면 무효화 대상(true).
+ * - id 를 못 읽거나 그대로면 무효화하지 않는다(false).
+ * 이렇게 하면 디바운스 창 동안 이전 상품 응답이 isLatest 가드를 통과해 주입되는
+ * 레이스를 막는다.
+ */
+export function shouldInvalidateOnMutation(
+  syncId: string | null,
+  lastRenderedPid: string | null,
+): boolean {
+  return !!syncId && syncId !== lastRenderedPid;
 }
 
 /**
@@ -171,35 +244,70 @@ export function setupLazyProductInfo() {
       return;
     }
 
+    // waitForElement + validateLicenseOnAction await 동안엔 MutationObserver/
+    // hashchange/popstate 리스너가 아직 미등록이다(아래에서 등록). 이 gap 동안
+    // soft-nav(A→B)가 일어나면 캡처했던 id(A)로 fetch 해 A 매출이 B 화면에 노출된다.
+    // 주입/요청 직전 현재 URL 을 재확인해 최신 상품(activeId) 기준으로만 진행한다.
+    const activeId = resolveInitialProductId(id, getIdFromLocation());
+    if (!activeId) return;
+
     // License valid - show product loading
     injectLoadingProductInfo();
-    fetchAndInjectProductInfo(id);
+    // 현재 배너/요청이 어느 상품(activeId)에 대한 것인지 추적한다.
+    // soft-nav 로 상품이 바뀌면(curId !== lastRenderedPid) stale 배너가 남아 있어도
+    // 새 요청을 트리거하기 위한 기준값.
+    let lastRenderedPid: string | null = activeId;
+    fetchAndInjectProductInfo(activeId);
 
     const root = document.querySelector(SELECTORS.PRODUCT_DETAIL_CONTAINER);
     if (!root) return;
 
     const ensure = debounce(async () => {
       const banner = root.querySelector(SELECTORS.CT_PRODINFO);
+      // 동기 URL id 로 상품 변경을 먼저 감지한다(getIdFromLocationAsync 대기 gap 전에).
+      const syncId = getIdFromLocation();
+      const productChanged = !!syncId && syncId !== lastRenderedPid;
+      // 재요청 조건: 배너가 없거나(초기/쿠팡 재렌더로 제거됨) 상품이 바뀌었을 때(soft-nav).
+      // 배너가 있고 상품도 그대로면(정상 상태) 재요청하지 않아 MutationObserver 루프를 막는다.
+      // stale A 배너가 남아 있어도 상품이 B 로 바뀌면 B fetch 를 막지 않는다.
+      if (banner && !productChanged) return;
+      // 재요청 확정 → license 체인/getIdFromLocationAsync 등 async 작업 전에 즉시
+      // 이전 in-flight 요청을 스테일 처리한다. 그래야 async gap 동안 도착하는 이전
+      // 상품 응답이 isLatest 가드에서 걸러진다.
+      requestToken.invalidate();
       const curId = await getIdFromLocationAsync();
-      if (!banner && curId) {
-        injectLicenseCheckingInfo();
-        const licenseResult = await validateLicenseOnAction();
-        if (!licenseResult.valid) {
-          await injectLicenseRequiredBanner();
-          return;
-        }
-        injectLoadingProductInfo();
-        fetchAndInjectProductInfo(curId);
+      if (!curId) return;
+      lastRenderedPid = curId;
+      injectLicenseCheckingInfo();
+      const licenseResult = await validateLicenseOnAction();
+      if (!licenseResult.valid) {
+        await injectLicenseRequiredBanner();
+        return;
       }
+      injectLoadingProductInfo();
+      fetchAndInjectProductInfo(curId);
     }, 150);
 
-    const mo = new MutationObserver(() => ensure());
+    const mo = new MutationObserver(() => {
+      // pushState soft-nav 는 hashchange/popstate 없이 여기만 발화한다. ensure() 의
+      // 150ms 디바운스 밖에서 상품 변경을 동기 감지하면 즉시 이전 in-flight 요청을
+      // 무효화해, 그 창 동안 도착하는 이전 상품 응답의 isLatest 통과를 막는다.
+      if (shouldInvalidateOnMutation(getIdFromLocation(), lastRenderedPid)) {
+        requestToken.invalidate();
+      }
+      ensure();
+    });
     mo.observe(root, { childList: true, subtree: true });
 
-    const reMount = () =>
+    const reMount = () => {
+      // hashchange/popstate 는 확정된 soft-nav 이벤트 → 즉시(동기) 이전 in-flight
+      // 요청을 스테일 처리한다. setTimeout(60ms)/getIdFromLocationAsync/license 체인
+      // gap 동안 도착하는 이전 상품 응답이 isLatest 가드에서 걸러지도록 최대한 이르게 무효화.
+      requestToken.invalidate();
       setTimeout(async () => {
         const nid = await getIdFromLocationAsync();
         if (nid) {
+          lastRenderedPid = nid;
           injectLicenseCheckingInfo();
           const licenseResult = await validateLicenseOnAction();
           if (!licenseResult.valid) {
@@ -210,6 +318,7 @@ export function setupLazyProductInfo() {
           fetchAndInjectProductInfo(nid);
         }
       }, 60);
+    };
 
     window.addEventListener("hashchange", reMount);
     window.addEventListener("popstate", reMount);

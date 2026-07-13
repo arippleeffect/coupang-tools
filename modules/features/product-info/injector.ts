@@ -1,5 +1,6 @@
 import { SELECTORS } from "@/modules/constants/selectors";
 import type { PriceValidationResult } from "@/types";
+import { escapeHtml } from "./toast-error";
 import "@/modules/ui/product-info.css";
 
 /**
@@ -42,6 +43,8 @@ export function injectProductInfoAfterHeader(info: {
   salesLast28d?: number;
   rateText?: string;
   totalSales?: string;
+  revenueHidden?: boolean;
+  revenueHiddenReason?: "PRICE_DIFF" | "NO_DATA";
   priceValidation?: PriceValidationResult;
 }): boolean {
   const root = document.querySelector(
@@ -60,26 +63,38 @@ export function injectProductInfoAfterHeader(info: {
 
   const el = document.createElement("div");
   el.className = "ct-prodinfo compact";
-  const brand = info.brandName ?? "-";
+  // brand 는 API 산 외부 문자열이므로 innerHTML 주입 전 이스케이프한다(DOM XSS 방어).
+  const brand = escapeHtml(info.brandName ?? "-");
   const pv = info.pvLast28Day ?? "-";
   const sales = info.salesLast28d ?? "-";
   const rate = info.rateText ?? "-";
   const totalSales = info.totalSales ?? "-";
-  const pv_ = info.priceValidation;
-  const hasWarning = pv_?.hasPriceDifference === true;
+  // 경고는 최종 매출 숨김 판정(revenueHidden)만으로 결정한다.
+  // quantity-info 의 hasPriceDifference 는 __next_f/폴백 계산에서 이미 반영되므로
+  // 여기서 다시 OR 하지 않는다(동일가인데 상이로 오탐하던 문제 제거).
+  const hasWarning = info.revenueHidden === true;
+
+  // 매출 숨김 사유가 실제 가격 상이(PRICE_DIFF)일 때만 "판매가 상이" 로 단정한다.
+  // NO_DATA(옵션/판매량 부재, 에러 삼킴 등)에는 가격 상이로 오해할 문구를 쓰지 않는다.
+  const warnTooltip =
+    info.revenueHiddenReason === "PRICE_DIFF"
+      ? "옵션별 판매가가 상이하여 정확한 매출 금액 산출이 불가능함<br>판매량 지표를 참고하여 매출 규모를 유추할 수 있음"
+      : "정확한 매출 금액을 산출할 수 없음<br>판매량 지표를 참고하여 매출 규모를 유추할 수 있음";
 
   const revenueDisplay = hasWarning
-    ? `<span class="ct-price-warn"><span class="value ct-unknown-sales">정확한 매출가를 알 수 없음</span><span class="ct-warn-tooltip">옵션별 판매가가 상이하여 정확한 매출 금액 산출이 불가능함<br>판매량 지표를 참고하여 매출 규모를 유추할 수 있음</span></span>`
+    ? `<span class="ct-price-warn"><span class="value ct-unknown-sales">정확한 매출가를 알 수 없음</span><span class="ct-warn-tooltip">${warnTooltip}</span></span>`
     : `<span class="value chip sales ct-revenue-display">${totalSales}</span>`;
 
   el.innerHTML = `
     <div class="wrap">
       <div class="line">
-        <span class="kv"><span class="label">노출상품ID</span><span class="value">${
-          info.productId
-        }</span></span>
+        <span class="kv"><span class="label">노출상품ID</span><span class="value">${escapeHtml(
+          String(info.productId),
+        )}</span></span>
         <span class="sep">·</span>
-        <span class="kv"><span class="label">옵션ID</span><span class="value">${info.itemId ?? "-"}</span></span>
+        <span class="kv"><span class="label">옵션ID</span><span class="value">${escapeHtml(
+          String(info.itemId ?? "-"),
+        )}</span></span>
         <span class="sep">·</span>
         <span class="kv"><span class="label">브랜드</span><span class="value">${brand}</span></span>
       </div>
