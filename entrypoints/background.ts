@@ -478,12 +478,19 @@ async function fetchPreMatchingSearch<T>({
       } catch (error) {
         throw formatError(error, "PRE_MATCHING_SEARCH_FAILED");
       }
-      const message =
-        res.status === 429 ? "요청이 많아 서버가 잠시 응답을 제한했습니다." : "";
+      // 429 는 재시도 대상이므로 구분 코드(RATE_LIMITED)로 알린다.
+      // 재시도 루프·대기·n/5 로딩은 content(page) 쪽에서 수행한다.
+      if (res.status === 429) {
+        throw {
+          code: "RATE_LIMITED",
+          message: "요청이 많아 서버가 잠시 응답을 제한했습니다.",
+          error: bodyText,
+        };
+      }
       throw formatError(
         {
           code: "PRE_MATCHING_SEARCH_FAILED",
-          message: `[${res.status}] 상품 검색 요청 실패:${message} \n\n 잠시 후 다시 시도해주세요`,
+          message: `[${res.status}] 상품 검색 요청 실패: \n\n 잠시 후 다시 시도해주세요`,
           error: bodyText,
         },
         "PRE_MATCHING_SEARCH_FAILED",
@@ -494,8 +501,10 @@ async function fetchPreMatchingSearch<T>({
     if (contentType && !contentType.includes('application/json')) {
       // XSRF 토큰 만료로 HTML이 반환된 경우 → 재시도
       if (attempt < MAX_RETRIES) continue;
+      // 토큰 갱신 즉시 재시도로도 계속 HTML 이면 요청 과다 차단 페이지로 간주.
+      // RATE_LIMITED 로 알려 content 쪽 10초 백오프 재시도를 타게 한다(429와 동일 증상).
       throw {
-        code: "PRE_MATCHING_SEARCH_FAILED",
+        code: "RATE_LIMITED",
         message: "요청이 많아 잠시 후 다시 시도해주세요.",
         error: "Unexpected non-JSON response",
       };
@@ -505,8 +514,9 @@ async function fetchPreMatchingSearch<T>({
       return await res.json() as T;
     } catch {
       if (attempt < MAX_RETRIES) continue;
+      // 즉시 재시도로도 파싱 불가면 차단/불안정 응답으로 간주 → 백오프 재시도 대상.
       throw {
-        code: "PRE_MATCHING_SEARCH_FAILED",
+        code: "RATE_LIMITED",
         message: "요청이 많아 잠시 후 다시 시도해주세요.",
         error: "JSON parse failed",
       };

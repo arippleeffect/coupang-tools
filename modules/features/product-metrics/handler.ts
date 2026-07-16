@@ -15,6 +15,7 @@ import {
   isLoginRequiredError,
   showLoginToast,
 } from "@/modules/features/login/login-handler";
+import { retryOnRateLimit } from "@/modules/core/rate-limit-retry";
 
 /**
  * 상품 지표 보기 핸들러
@@ -51,7 +52,19 @@ export async function handleViewProductMetrics(
       };
     }
 
-    const result = await fetchProducts(keyword);
+    // 리스트 배치 검색(pre-matching/search)이 429 면 helper 가 10초 간격 최대 10회
+    // 재시도한다. 재시도 대기 중에는 로딩 카드에 "재시도 중 (n/10)" 를 표시한다.
+    const result = await retryOnRateLimit(() => fetchProducts(keyword), {
+      onAttempt: (n) =>
+        store.getState().forEach((p) =>
+          store.updateProduct({
+            ...p,
+            status: "LOADING",
+            retryAttempt: n,
+            data: undefined,
+          }),
+        ),
+    });
 
     products.forEach((product) => {
       const matched = result.find(
@@ -61,13 +74,14 @@ export async function handleViewProductMetrics(
       );
 
       if (!matched) {
-        store.updateProduct({ ...product, status: "FAIL" });
+        store.updateProduct({ ...product, status: "FAIL", retryAttempt: undefined });
         return;
       }
 
       store.updateProduct({
         ...product,
         status: "COMPLETE",
+        retryAttempt: undefined,
         data: {
           brandName: matched.brandName,
           pv: matched.pvLast28Day,
@@ -86,14 +100,31 @@ export async function handleViewProductMetrics(
       .filter((item) => item.status === "FAIL" || item.status === undefined);
 
     noDataStates.forEach(async (product) => {
-      store.updateProduct({ ...product, status: "LOADING", data: undefined });
+      store.updateProduct({
+        ...product,
+        status: "LOADING",
+        retryAttempt: undefined,
+        data: undefined,
+      });
 
       try {
-        const response = await fetchSingleProduct(product.itemId!);
+        const response = await retryOnRateLimit(
+          () => fetchSingleProduct(product.itemId!),
+          {
+            onAttempt: (n) =>
+              store.updateProduct({
+                ...product,
+                status: "LOADING",
+                retryAttempt: n,
+                data: undefined,
+              }),
+          },
+        );
 
         store.updateProduct({
           ...product,
           status: "COMPLETE",
+          retryAttempt: undefined,
           data: {
             brandName: response.brandName,
             pv: response.pvLast28Day,
@@ -108,14 +139,14 @@ export async function handleViewProductMetrics(
       } catch (err: any) {
         if (isLoginRequiredError(err)) {
           showLoginToast();
-          store.updateProduct({ ...product, status: "FAIL" });
+          store.updateProduct({ ...product, status: "FAIL", retryAttempt: undefined });
           return;
         }
 
         if (err.code === "EMPTY") {
-          store.updateProduct({ ...product, status: "EMPTY" });
+          store.updateProduct({ ...product, status: "EMPTY", retryAttempt: undefined });
         } else {
-          store.updateProduct({ ...product, status: "FAIL" });
+          store.updateProduct({ ...product, status: "FAIL", retryAttempt: undefined });
         }
       }
     });
@@ -152,13 +183,30 @@ function createRetryHandler(
     if (!product) return;
 
     try {
-      store.updateProduct({ ...product, status: "LOADING", data: undefined });
+      store.updateProduct({
+        ...product,
+        status: "LOADING",
+        retryAttempt: undefined,
+        data: undefined,
+      });
 
-      const retryResponse = await fetchSingleProduct(product.itemId!);
+      const retryResponse = await retryOnRateLimit(
+        () => fetchSingleProduct(product.itemId!),
+        {
+          onAttempt: (n) =>
+            store.updateProduct({
+              ...product,
+              status: "LOADING",
+              retryAttempt: n,
+              data: undefined,
+            }),
+        },
+      );
 
       store.updateProduct({
         ...product,
         status: "COMPLETE",
+        retryAttempt: undefined,
         data: {
           brandName: retryResponse.brandName,
           pv: retryResponse.pvLast28Day,
@@ -176,14 +224,14 @@ function createRetryHandler(
     } catch (error: any) {
       if (isLoginRequiredError(error)) {
         showLoginToast();
-        store.updateProduct({ ...product, status: "FAIL" });
+        store.updateProduct({ ...product, status: "FAIL", retryAttempt: undefined });
         return;
       }
 
       if (error.code === "EMPTY") {
-        store.updateProduct({ ...product, status: "EMPTY" });
+        store.updateProduct({ ...product, status: "EMPTY", retryAttempt: undefined });
       } else {
-        store.updateProduct({ ...product, status: "FAIL" });
+        store.updateProduct({ ...product, status: "FAIL", retryAttempt: undefined });
         if (!isLoginRequiredError(error)) {
           await renderErrorToast(ctx, error.message ?? error.error, error.code);
         }
