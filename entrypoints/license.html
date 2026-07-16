@@ -450,16 +450,16 @@
 
         <form id="licenseForm">
           <div class="form-group">
-            <label for="identifier">이메일 또는 아이디</label>
+            <label for="identifier">아이디</label>
             <input
               type="text"
               id="identifier"
               name="identifier"
-              placeholder="이메일 또는 아이디 입력"
+              placeholder="아이디 입력"
               required
               autocomplete="username"
             />
-            <div class="help-text">구매 시 이메일 또는 발급받은 아이디를 입력하세요</div>
+            <div class="help-text">발급받은 아이디를 입력하세요</div>
           </div>
 
           <div class="form-group">
@@ -471,7 +471,7 @@
               placeholder="XXXX-XXXX-XXXX-XXXX"
               required
             />
-            <div class="help-text">이메일로 받은 라이선스 키를 입력하세요</div>
+            <div class="help-text">발급받은 라이선스 키를 입력하세요</div>
           </div>
 
           <button type="submit" class="btn btn-primary" id="activateBtn">
@@ -682,7 +682,7 @@
         const licenseKey = licenseKeyInput.value.trim();
 
         if (!identifier || !licenseKey) {
-          showAlert("이메일 또는 아이디와 라이선스 키를 모두 입력해주세요.", "error");
+          showAlert("아이디와 라이선스 키를 모두 입력해주세요.", "error");
           return;
         }
 
