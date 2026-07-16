@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Complete } from "./metrics";
+import { Complete, Loading } from "./metrics";
 import type { ProductState } from "@/types";
 
 const WARNING_TEXT = "정확한 매출가를 알 수 없음";
@@ -52,5 +52,19 @@ describe("완료 상태 매출 렌더", () => {
 
     expect(html).toContain(">-</span>");
     expect(html).not.toContain(WARNING_TEXT);
+  });
+});
+
+describe("로딩 상태 표시", () => {
+  it("재시도 회차가 없으면 기본 '로딩중' 을 표시한다", () => {
+    const html = renderToStaticMarkup(<Loading />);
+
+    expect(html).toContain("로딩중");
+  });
+
+  it("재시도 회차가 있으면 '재시도 중 (n/10)' 을 표시한다", () => {
+    const html = renderToStaticMarkup(<Loading retryAttempt={2} />);
+
+    expect(html).toContain("재시도 중 (2/10)");
   });
 });

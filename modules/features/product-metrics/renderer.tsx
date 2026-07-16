@@ -110,7 +110,7 @@ export function renderProductBox(
     const renderContent = () => {
       switch (pState.status) {
         case "LOADING":
-          return <Loading />;
+          return <Loading retryAttempt={pState.retryAttempt} />;
         case "COMPLETE":
           return <Complete p={pState} />;
         case "FAIL":

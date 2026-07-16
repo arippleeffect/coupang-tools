@@ -172,6 +172,8 @@ export type ProductState = {
   type: ProductType;
   listCardPrice?: number;
   data?: ProductData;
+  // 429 재시도 대기 중 로딩 카드에 "재시도 중 (n/5)" 표시용 회차 (1..maxRetries)
+  retryAttempt?: number;
 };
 
 export type CoupangProduct = {

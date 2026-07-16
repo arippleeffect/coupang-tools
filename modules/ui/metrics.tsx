@@ -1,4 +1,5 @@
 import { ProductState } from "@/types";
+import { RATE_LIMIT_MAX_RETRIES } from "@/modules/core/rate-limit-retry";
 import "./metrics.css"; // 스타일 직접 불러오기
 
 export function formatCurrencyKRW(value?: number): string {
@@ -18,12 +19,15 @@ export function formatCurrencyKRW(value?: number): string {
   return value.toLocaleString("ko-KR") + "원";
 }
 
-export function Loading() {
+export function Loading({ retryAttempt }: { retryAttempt?: number } = {}) {
+  const label = retryAttempt
+    ? `재시도 중 (${retryAttempt}/${RATE_LIMIT_MAX_RETRIES})`
+    : "로딩중";
   return (
     <div className="wrap" onClick={(e) => { e.stopPropagation(); e.preventDefault(); }} onDragStart={(e) => e.preventDefault()} draggable={false}>
       <div className="metric loading">
         <span className="spinner"></span>
-        <span className="label">로딩중</span>
+        <span className="label">{label}</span>
       </div>
     </div>
   );

@@ -9,6 +9,7 @@ import { updateBanner, resetBanner } from "@/modules/features/banner";
 import { SELECTORS } from "@/modules/constants/selectors";
 import { showLoginToast } from "@/modules/features/login/login-handler";
 import { installQuantityInfoCapture } from "@/modules/features/option-price/quantity-info-capture";
+import { retryOnRateLimit } from "@/modules/core/rate-limit-retry";
 
 export default defineContentScript({
   matches: [
@@ -80,13 +81,32 @@ function createRetryHandler(store: ProductStore, ctx: any) {
       const { fetchSingleProduct, calculateRate, calculateTotalSales } =
         await import("@/modules/api/client");
 
-      store.updateProduct({ ...product, status: "LOADING", data: undefined });
+      store.updateProduct({
+        ...product,
+        status: "LOADING",
+        retryAttempt: undefined,
+        data: undefined,
+      });
 
-      const response = await fetchSingleProduct(product.productId);
+      // 429(RATE_LIMITED) 는 helper 내부에서 10초 간격 최대 10회 재시도한다.
+      // 재시도 대기 중에는 카드에 "재시도 중 (n/10)" 로딩을 표시한다.
+      const response = await retryOnRateLimit(
+        () => fetchSingleProduct(product.productId),
+        {
+          onAttempt: (n) =>
+            store.updateProduct({
+              ...product,
+              status: "LOADING",
+              retryAttempt: n,
+              data: undefined,
+            }),
+        },
+      );
 
       store.updateProduct({
         ...product,
         status: "COMPLETE",
+        retryAttempt: undefined,
         data: {
           brandName: response.brandName,
           pv: response.pvLast28Day,
@@ -100,9 +120,9 @@ function createRetryHandler(store: ProductStore, ctx: any) {
       });
     } catch (error: any) {
       if (error.code === "EMPTY") {
-        store.updateProduct({ ...product, status: "EMPTY" });
+        store.updateProduct({ ...product, status: "EMPTY", retryAttempt: undefined });
       } else {
-        store.updateProduct({ ...product, status: "FAIL" });
+        store.updateProduct({ ...product, status: "FAIL", retryAttempt: undefined });
         renderErrorToast(ctx, error.message ?? error.error, error.code);
       }
     }

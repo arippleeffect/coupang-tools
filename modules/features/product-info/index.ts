@@ -28,6 +28,7 @@ import {
   decideDetailRevenueWithSources,
 } from "@/modules/features/option-price/parser";
 import { RequestTokenController } from "./request-token";
+import { retryOnRateLimit } from "@/modules/core/rate-limit-retry";
 
 // soft-nav(hashchange/popstate/MutationObserver/reMount)로 상품이 바뀌면
 // 이전 in-flight 요청의 응답이 현재 화면에 주입되지 않도록 하는 모듈 스코프 가드.
@@ -94,7 +95,15 @@ export async function injectLicenseRequiredBanner() {
 export async function fetchAndInjectProductInfo(pid: string) {
   const token = requestToken.next();
   try {
-    const matched = await fetchSingleProduct(pid);
+    // 429(RATE_LIMITED) 는 helper 가 10초 간격 최대 10회 재시도한다.
+    // 재시도 대기 중에는 상세 로딩 배너에 "재시도 중 (n/10)" 를 표시하되,
+    // soft-nav 로 다른 상품 요청이 시작됐으면(스테일) 로딩 갱신을 건너뛴다.
+    const matched = await retryOnRateLimit(() => fetchSingleProduct(pid), {
+      onAttempt: (n) => {
+        if (!requestToken.isLatest(token)) return;
+        injectLoadingProductInfo(n);
+      },
+    });
 
     // fetch 대기 중 soft-nav 로 다른 상품 요청이 시작됐으면 이 응답은 스테일 →
     // 현재 화면(다른 상품)에 주입 금지. (스테일 A 응답을 B 화면에 주입하면

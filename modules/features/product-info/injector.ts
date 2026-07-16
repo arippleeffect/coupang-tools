@@ -1,6 +1,7 @@
 import { SELECTORS } from "@/modules/constants/selectors";
 import type { PriceValidationResult } from "@/types";
 import { escapeHtml } from "./toast-error";
+import { RATE_LIMIT_MAX_RETRIES } from "@/modules/core/rate-limit-retry";
 import "@/modules/ui/product-info.css";
 
 /**
@@ -155,9 +156,10 @@ export function injectLicenseCheckingInfo(): boolean {
 
 /**
  * 로딩 중 상품 정보 주입
+ * @param retryAttempt - 429 재시도 회차(1..10). 있으면 "재시도 중 (n/10)" 표시
  * @returns 주입 성공 여부
  */
-export function injectLoadingProductInfo(): boolean {
+export function injectLoadingProductInfo(retryAttempt?: number): boolean {
   const root = document.querySelector(
     SELECTORS.PRODUCT_DETAIL_CONTAINER,
   ) as HTMLElement | null;
@@ -165,6 +167,10 @@ export function injectLoadingProductInfo(): boolean {
 
   const prev = root.querySelector(SELECTORS.CT_PRODINFO);
   if (prev) prev.remove();
+
+  const loadingLabel = retryAttempt
+    ? `재시도 중 (${retryAttempt}/${RATE_LIMIT_MAX_RETRIES})`
+    : "로딩중";
 
   const el = document.createElement("div");
   el.className = "ct-prodinfo compact";
@@ -175,7 +181,7 @@ export function injectLoadingProductInfo(): boolean {
         <span class="value" style="margin-left:6px;">
           <span class="chip pv" style="display:inline-flex;align-items:center;">
             <span class="spinner" style="width:14px;height:14px;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;animation:ctspin .8s linear infinite;display:inline-block;margin-right:5px;"></span>
-            로딩중
+            ${loadingLabel}
           </span>
         </span>
         </span>
