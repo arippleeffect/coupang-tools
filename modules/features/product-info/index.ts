@@ -28,11 +28,26 @@ import {
   decideDetailRevenueWithSources,
 } from "@/modules/features/option-price/parser";
 import { RequestTokenController } from "./request-token";
-import { retryOnRateLimit } from "@/modules/core/rate-limit-retry";
 
 // soft-nav(hashchange/popstate/MutationObserver/reMount)로 상품이 바뀌면
 // 이전 in-flight 요청의 응답이 현재 화면에 주입되지 않도록 하는 모듈 스코프 가드.
 const requestToken = new RequestTokenController();
+
+// 현재 상세 요청의 취소 컨트롤러. 목록 지표보기 실행과는 따로 둔다.
+let detailController: AbortController | null = null;
+
+/**
+ * 이전 상세 요청을 스테일 처리한다. abort 가 true 면(상품이 바뀜·새 요청이 시작되지 않는
+ * 조기 종료) 그 요청을 큐에서도 뺀다. 같은 상품이면 abort:false 로 두어, 이어지는
+ * fetchAndInjectProductInfo 가 같은 큐 항목(대기 위치·재시도 횟수)을 이어받게 한다.
+ */
+export function invalidateDetailRequest({ abort }: { abort: boolean }) {
+  requestToken.invalidate();
+  if (abort) {
+    detailController?.abort();
+    detailController = null;
+  }
+}
 
 async function injectLicenseRequiredBanner() {
   const root = document.querySelector(SELECTORS.PRODUCT_DETAIL_CONTAINER);
@@ -97,16 +112,22 @@ async function injectLicenseRequiredBanner() {
 
 export async function fetchAndInjectProductInfo(pid: string) {
   const token = requestToken.next();
+  const controller = new AbortController();
+  const previous = detailController;
+  detailController = controller;
   try {
-    // 429(RATE_LIMITED) 는 helper 가 10초 간격 최대 10회 재시도한다.
-    // 재시도 대기 중에는 상세 로딩 배너에 "재시도 중 (n/10)" 를 표시하되,
-    // soft-nav 로 다른 상품 요청이 시작됐으면(스테일) 로딩 갱신을 건너뛴다.
-    const matched = await retryOnRateLimit(() => fetchSingleProduct(pid), {
+    // 요청 과다 대기·재시도는 큐가 한다. 대기 중에는 상세 로딩 배너에 "재시도 중 (n/10)" 를
+    // 표시하되, soft-nav 로 다른 상품 요청이 시작됐으면(스테일) 로딩 갱신을 건너뛴다.
+    // 새 요청을 먼저 큐에 붙인 뒤 이전 요청을 취소한다 — 같은 상품이면 기존 큐 항목을 이어받는다.
+    const request = fetchSingleProduct(pid, {
+      signal: controller.signal,
       onAttempt: (n) => {
         if (!requestToken.isLatest(token)) return;
         injectLoadingProductInfo(n);
       },
     });
+    previous?.abort();
+    const matched = await request;
 
     // fetch 대기 중 soft-nav 로 다른 상품 요청이 시작됐으면 이 응답은 스테일 →
     // 현재 화면(다른 상품)에 주입 금지. (스테일 A 응답을 B 화면에 주입하면
@@ -189,6 +210,8 @@ export async function fetchAndInjectProductInfo(pid: string) {
 
     injectFailProductInfo(pid);
     setupRetryHandler(pid);
+    // 중지·연결 끊김은 토스트 없이 실패 배너와 재시도 버튼만 보여 준다.
+    if (e.code === "CANCELLED" || e.code === "QUEUE_DISCONNECTED") return;
     showErrorToast(
       e.message || e.error || "상품 정보를 불러오는 중 오류가 발생했습니다",
     );
@@ -282,14 +305,18 @@ export function setupLazyProductInfo() {
       if (banner && !productChanged) return;
       // 재요청 확정 → license 체인/getIdFromLocationAsync 등 async 작업 전에 즉시
       // 이전 in-flight 요청을 스테일 처리한다. 그래야 async gap 동안 도착하는 이전
-      // 상품 응답이 isLatest 가드에서 걸러진다.
-      requestToken.invalidate();
+      // 상품 응답이 isLatest 가드에서 걸러진다. 상품이 바뀌었으면 큐에서도 바로 뺀다.
+      invalidateDetailRequest({ abort: productChanged });
       const curId = await getIdFromLocationAsync();
-      if (!curId) return;
+      if (!curId) {
+        invalidateDetailRequest({ abort: true });
+        return;
+      }
       lastRenderedPid = curId;
       injectLicenseCheckingInfo();
       const licenseResult = await validateLicenseOnAction();
       if (!licenseResult.valid) {
+        invalidateDetailRequest({ abort: true });
         await injectLicenseRequiredBanner();
         return;
       }
@@ -302,7 +329,7 @@ export function setupLazyProductInfo() {
       // 150ms 디바운스 밖에서 상품 변경을 동기 감지하면 즉시 이전 in-flight 요청을
       // 무효화해, 그 창 동안 도착하는 이전 상품 응답의 isLatest 통과를 막는다.
       if (shouldInvalidateOnMutation(getIdFromLocation(), lastRenderedPid)) {
-        requestToken.invalidate();
+        invalidateDetailRequest({ abort: true });
       }
       ensure();
     });
@@ -312,7 +339,10 @@ export function setupLazyProductInfo() {
       // hashchange/popstate 는 확정된 soft-nav 이벤트 → 즉시(동기) 이전 in-flight
       // 요청을 스테일 처리한다. setTimeout(60ms)/getIdFromLocationAsync/license 체인
       // gap 동안 도착하는 이전 상품 응답이 isLatest 가드에서 걸러지도록 최대한 이르게 무효화.
-      requestToken.invalidate();
+      // 같은 상품에서도 올 수 있으므로 상품이 바뀌었을 때만 큐에서 바로 뺀다.
+      invalidateDetailRequest({
+        abort: shouldInvalidateOnMutation(getIdFromLocation(), lastRenderedPid),
+      });
       setTimeout(async () => {
         const nid = await getIdFromLocationAsync();
         if (nid) {
@@ -320,11 +350,14 @@ export function setupLazyProductInfo() {
           injectLicenseCheckingInfo();
           const licenseResult = await validateLicenseOnAction();
           if (!licenseResult.valid) {
+            invalidateDetailRequest({ abort: true });
             await injectLicenseRequiredBanner();
             return;
           }
           injectLoadingProductInfo();
           fetchAndInjectProductInfo(nid);
+        } else {
+          invalidateDetailRequest({ abort: true });
         }
       }, 60);
     };

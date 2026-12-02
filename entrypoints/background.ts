@@ -1,7 +1,5 @@
 import {
   COUPANG_COOKIE_KEY,
-  GetProductMetricsMsg,
-  GetProductMsg,
   MESSAGE_TYPE,
   MessageResponse,
   PreMatchingSearchResponse,
@@ -278,8 +276,6 @@ export default defineBackground(() => {
   browser.runtime.onMessage.addListener(
     (
       msg:
-        | GetProductMetricsMsg
-        | GetProductMsg
         | { type: MESSAGE_TYPE.LICENSE_CHECK }
         | {
             type: MESSAGE_TYPE.LICENSE_ACTIVATE;
@@ -297,12 +293,6 @@ export default defineBackground(() => {
       ) => void,
     ) => {
       (async () => {
-        if (msg.type === MESSAGE_TYPE.GET_PRODUCT) {
-          const keyword = (msg as GetProductMsg).keyword;
-          const response = await searchProductByKeyword(keyword);
-          sendResponse(response);
-        }
-
         if (msg.type === MESSAGE_TYPE.LICENSE_CHECK) {
           const isValid = await isLicenseValid();
           const license = await getLicense();
@@ -379,176 +369,3 @@ export default defineBackground(() => {
       });
   });
 });
-
-const formatError = (err: any, defaultCode: string) => {
-  if (typeof err === "string") {
-    return {
-      ok: false,
-      code: defaultCode,
-      message: err,
-      error: err,
-    };
-  } else if (err && typeof err === "object") {
-    return {
-      ok: false,
-      code: err.code || defaultCode,
-      message: err.message || String(err),
-      error: err.error || err.message || String(err),
-    };
-  } else {
-    return {
-      ok: false,
-      code: defaultCode,
-      message: String(err),
-      error: String(err),
-    };
-  }
-};
-
-const searchProductByKeyword = async (keyword: string | number) => {
-  if (keyword == null || keyword === "") {
-    return {
-      ok: false,
-      code: "NO_PRODUCT_ID",
-      message: "키워드가 없습니다.",
-      error: "키워드가 없습니다.",
-    };
-  }
-  try {
-    const token = await browser.cookies.get({
-      name: COUPANG_COOKIE_KEY.XSRF_TOKEN,
-      url: "https://wing.coupang.com",
-    });
-    const sessionCookie = await browser.cookies.get({
-      name: "sxSessionId",
-      url: "https://wing.coupang.com",
-    });
-
-    if (!token?.value || !sessionCookie?.value) {
-      return {
-        ok: false,
-        code: "NO_XSRF_TOKEN",
-        message: "새 탭에서 쿠팡윙 로그인을 해주세요",
-        error: "새 탭에서 쿠팡윙 로그인을 해주세요",
-      };
-    }
-
-    const data = await fetchPreMatchingSearch<PreMatchingSearchResponse>({
-      token: token.value,
-      keyword,
-    });
-
-    return { ok: true, data };
-  } catch (err) {
-    return formatError(err, "SEARCH_PRODUCT_FAILED");
-  }
-};
-
-async function fetchPreMatchingSearch<T>({
-  token,
-  keyword,
-}: {
-  token: string;
-  keyword: string | number;
-}): Promise<T> {
-  const MAX_RETRIES = 10;
-  let currentToken = token;
-
-  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-    if (attempt > 0) {
-      // HTML 응답 후 쿠키에 갱신된 XSRF 토큰을 재취득
-      const fresh = await browser.cookies.get({
-        name: COUPANG_COOKIE_KEY.XSRF_TOKEN,
-        url: "https://wing.coupang.com",
-      });
-      currentToken = fresh?.value || currentToken;
-    }
-
-    const xsrf = decodeURIComponent(currentToken);
-    let res: Response;
-    try {
-      res = await fetch(
-        "https://wing.coupang.com/tenants/seller-web/pre-matching/search",
-        {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-xsrf-token": xsrf,
-          },
-          credentials: "include",
-          body: JSON.stringify({
-            keyword: String(keyword),
-            excludedProductIds: [],
-            searchPage: 0,
-            searchOrder: "DEFAULT",
-            sortType: "DEFAULT",
-          }),
-        },
-      );
-    } catch {
-      // CORS 에러 (세션 만료로 로그인 페이지 redirect 시 발생)
-      throw {
-        code: "NO_XSRF_TOKEN",
-        message: "새 탭에서 쿠팡윙 로그인을 해주세요",
-        error: "새 탭에서 쿠팡윙 로그인을 해주세요",
-      };
-    }
-
-    if (!res.ok) {
-      let bodyText = "";
-      try {
-        bodyText = await res.text();
-      } catch (error) {
-        throw formatError(error, "PRE_MATCHING_SEARCH_FAILED");
-      }
-      // 429 는 재시도 대상이므로 구분 코드(RATE_LIMITED)로 알린다.
-      // 재시도 루프·대기·n/5 로딩은 content(page) 쪽에서 수행한다.
-      if (res.status === 429) {
-        throw {
-          code: "RATE_LIMITED",
-          message: "요청이 많아 서버가 잠시 응답을 제한했습니다.",
-          error: bodyText,
-        };
-      }
-      throw formatError(
-        {
-          code: "PRE_MATCHING_SEARCH_FAILED",
-          message: `[${res.status}] 상품 검색 요청 실패: \n\n 잠시 후 다시 시도해주세요`,
-          error: bodyText,
-        },
-        "PRE_MATCHING_SEARCH_FAILED",
-      );
-    }
-
-    const contentType = res.headers.get('content-type');
-    if (contentType && !contentType.includes('application/json')) {
-      // XSRF 토큰 만료로 HTML이 반환된 경우 → 재시도
-      if (attempt < MAX_RETRIES) continue;
-      // 토큰 갱신 즉시 재시도로도 계속 HTML 이면 요청 과다 차단 페이지로 간주.
-      // RATE_LIMITED 로 알려 content 쪽 10초 백오프 재시도를 타게 한다(429와 동일 증상).
-      throw {
-        code: "RATE_LIMITED",
-        message: "요청이 많아 잠시 후 다시 시도해주세요.",
-        error: "Unexpected non-JSON response",
-      };
-    }
-
-    try {
-      return await res.json() as T;
-    } catch {
-      if (attempt < MAX_RETRIES) continue;
-      // 즉시 재시도로도 파싱 불가면 차단/불안정 응답으로 간주 → 백오프 재시도 대상.
-      throw {
-        code: "RATE_LIMITED",
-        message: "요청이 많아 잠시 후 다시 시도해주세요.",
-        error: "JSON parse failed",
-      };
-    }
-  }
-
-  throw {
-    code: "PRE_MATCHING_SEARCH_FAILED",
-    message: "요청이 많아 잠시 후 다시 시도해주세요.",
-    error: "Max retries exceeded",
-  };
-}

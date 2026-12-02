@@ -1,7 +1,6 @@
 export enum MESSAGE_TYPE {
   ROCKETGROSS_EXPORT_EXCEL = "ROCKETGROSS_EXPORT_EXCEL",
   VIEW_PRODUCT_METRICS = "VIEW_PRODUCT_METRICS",
-  GET_PRODUCT = "GET_PRODUCT",
   EXCEL_DOWNLOAD_BANNER_INIT = "EXCEL_DOWNLOAD_BANNER_INIT",
   PCID_INIT = "PCID_INIT",
   LICENSE_CHECK = "LICENSE_CHECK",
@@ -10,17 +9,6 @@ export enum MESSAGE_TYPE {
   LICENSE_VALIDATE = "LICENSE_VALIDATE",
   LICENSE_INVALID = "LICENSE_INVALID",
 }
-
-export type GetProductMetricsMsg = {
-  type: string;
-  productIds?: string[];
-  productId?: string | number;
-};
-
-export type GetProductMsg = {
-  type: string;
-  keyword: string | number;
-};
 
 export type PreMatchingSearchResponse = {
   nextSearchPage: number;
@@ -173,7 +161,7 @@ export type ProductState = {
   type: ProductType;
   listCardPrice?: number;
   data?: ProductData;
-  // 429 재시도 대기 중 로딩 카드에 "재시도 중 (n/5)" 표시용 회차 (1..maxRetries)
+  // 429 재시도 대기 중 로딩 카드에 "재시도 중 (n/10)" 표시용 회차 (1..maxRetries)
   retryAttempt?: number;
 };
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { injectProductInfoAfterHeader } from "./injector";
+import { injectProductInfoAfterHeader, injectLoadingProductInfo } from "./injector";
 
 // injector 는 실제 document.querySelector(".prod-atf-contents") 를 앵커로 쓴다.
 function setupRoot(): void {
@@ -118,5 +118,15 @@ describe("injectProductInfoAfterHeader XSS 방어", () => {
 
     const banner = document.querySelector(".ct-prodinfo");
     expect(banner!.querySelector("img")).toBeNull();
+  });
+});
+
+describe("상세 로딩 배너 재시도 회차", () => {
+  it("재시도 회차가 있으면 '재시도 중 (n/10)' 을 표시한다", () => {
+    setupRoot();
+
+    injectLoadingProductInfo(2);
+
+    expect(document.querySelector(".ct-prodinfo")?.textContent).toContain("재시도 중 (2/10)");
   });
 });
