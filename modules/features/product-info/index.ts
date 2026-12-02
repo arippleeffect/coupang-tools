@@ -401,13 +401,17 @@ export function setupLazyProductInfo() {
 
     // history 상태 변경 알림: URL 상품이 마지막 상품과 다르면(없어진 경우 포함) 이전
     // 요청을 큐에서 뺀다. 상품 id 가 없어지면 ensure() 와 같이 lastRenderedPid 를 비우고,
-    // 다른 상품이면 그대로 두어 MO·ensure 가 상품 변경으로 보고 새로 요청하게 한다.
+    // 다른 상품이면 그대로 두어 ensure 가 상품 변경으로 보고 새로 요청하게 한다.
+    // 세대를 올리면 준비 중이던 체인(ensure·reMount)이 빠지므로, MO 경로처럼 ensure 를
+    // 다시 걸어 새 상품 요청을 책임진다. ensure 는 분리된 root 에서도 querySelector 만 하고
+    // 배너·요청은 문서의 현재 상세 컨테이너 기준이라 root 가 분리돼도 무해하다.
     onDetailNavigation = () => {
       const syncId = getIdFromLocation();
       if (syncId === lastRenderedPid) return;
       navGeneration += 1;
       if (!syncId) lastRenderedPid = null;
       invalidateDetailRequest({ abort: true });
+      if (syncId) ensure();
     };
   };
 

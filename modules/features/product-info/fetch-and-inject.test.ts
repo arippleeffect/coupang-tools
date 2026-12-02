@@ -429,6 +429,41 @@ describe("빠른 연속 이동 A→B→C 에서 늦게 끝난 이전 이동", ()
   );
 });
 
+describe("새 상품 요청 준비 중에 이동 알림이 와도 새 상품을 요청", () => {
+  async function startOnProductA() {
+    vi.useFakeTimers();
+    history.replaceState({}, "", "/vp/products/1?itemId=A");
+    setupLazyProductInfo();
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  it("상세 영역 변경 뒤 새 상품 id 를 기다리는 동안 알림이 오면 새 상품을 요청한다", async () => {
+    await startOnProductA();
+    history.pushState({}, "", "/vp/products/2");
+    document.querySelector(".prod-atf-contents")!.append(document.createElement("div"));
+    await vi.advanceTimersByTimeAsync(150);
+    history.replaceState({}, "", "/vp/products/2?itemId=B");
+
+    notifyDetailNavigation();
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(pending.map((p) => p.key)).toEqual(["A", "B"]);
+    expect(pending.at(-1)!.signal.aborted).toBe(false);
+  });
+
+  it("popstate 뒤 새 상품 요청을 시작하기 전에 알림이 오면 새 상품을 요청한다", async () => {
+    await startOnProductA();
+    history.pushState({}, "", "/vp/products/2?itemId=B");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+
+    notifyDetailNavigation();
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(pending.map((p) => p.key)).toEqual(["A", "B"]);
+    expect(pending.at(-1)!.signal.aborted).toBe(false);
+  });
+});
+
 describe("라이선스 확인 중 다른 상품으로 바뀐 것을 상세 영역 변경으로 바로 감지", () => {
   it("디바운스가 끝나기 전에 이전 상품의 라이선스 확인이 끝나도 이전 상품은 요청하지 않고 새 상품만 요청한다", async () => {
     vi.useFakeTimers();
