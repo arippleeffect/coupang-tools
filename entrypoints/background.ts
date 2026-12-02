@@ -16,6 +16,13 @@ import { getOrCreateDeviceId } from "@/modules/core/device-id";
 import { createWingQueue } from "@/modules/core/wing-queue";
 import { createWingQueueHost } from "@/modules/core/wing-queue-port";
 import { executeWingSearch } from "@/modules/api/wing-search";
+import {
+  WING_BUDGET_SEND_INTERVAL_MS,
+  WING_SESSION_COOLDOWN_MS,
+  WING_SESSION_LIMIT,
+  WING_SESSION_WINDOW_MS,
+} from "@/modules/core/wing-queue-config";
+import { createSessionBudget } from "@/modules/core/session-budget";
 
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_KEY;
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
@@ -112,8 +119,22 @@ async function validateLicenseOnAction(): Promise<LicenseCheckResult> {
 export default defineBackground(() => {
   // 쿠팡윙 요청 큐 — 모든 탭의 wing-queue 포트가 큐 하나를 공유한다.
   const workerEpoch = crypto.randomUUID();
+  // 세션 단위 요청 한도 — 최근 WING_SESSION_WINDOW_MS 동안 WING_SESSION_LIMIT 건까지. 429 를 받으면 잠시 잠근다.
+  const sessionBudget = createSessionBudget({
+    limit: WING_SESSION_LIMIT,
+    windowMs: WING_SESSION_WINDOW_MS,
+    cooldownMs: WING_SESSION_COOLDOWN_MS,
+    now: Date.now,
+  });
   const wingQueue = createWingQueue({
-    execute: executeWingSearch,
+    execute: async (key, signal) => {
+      sessionBudget.take();
+      const outcome = await executeWingSearch(key, signal);
+      if (outcome.kind === "blocked") sessionBudget.drain();
+      return outcome;
+    },
+    nextSendAt: () => sessionBudget.nextAvailableAt(),
+    sendIntervalMs: WING_BUDGET_SEND_INTERVAL_MS,
     now: Date.now,
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),

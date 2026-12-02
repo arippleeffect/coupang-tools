@@ -38,7 +38,11 @@ export type WingClientMessage =
   | { type: "PING"; seq: number };
 
 /** background 가 owner 별로 알리는 대기 상태 */
-export type WingQueueStatus = { pausedUntil: number | null; remaining: number };
+/**
+ * background 가 owner 별로 알리는 대기 상태.
+ * waitReason 은 한도를 지키려고 스스로 기다릴 때만 "limit" 이다. 없으면 막힘(429) 대기다.
+ */
+export type WingQueueStatus = { pausedUntil: number | null; remaining: number; waitReason?: "limit" };
 
 /** background → content */
 export type WingHostMessage =

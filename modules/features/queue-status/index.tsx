@@ -104,6 +104,7 @@ export function mountQueueStatus({
         <QueueStatusBox
           pausedUntil={latest.pausedUntil}
           remaining={latest.remaining}
+          waitReason={latest.waitReason}
           now={current}
           onStop={handleStop}
         />,

@@ -35,7 +35,12 @@ const NO_PRODUCT_ID = wingFailure("NO_PRODUCT_ID", WING_MESSAGES.NO_PRODUCT_ID);
  * 가짜 실행기: 호출 시각을 기록하고 script 의 결과를 차례로 돌려준다(다 쓰면 fallback).
  * signal 을 따르는 「네트워크 활동 중」 카운터를 가진다 — abort 되거나 응답이 오면 내려간다.
  */
-function createHarness(script: Step[] = [], fallback: Step = okStep()) {
+function createHarness(
+  script: Step[] = [],
+  fallback: Step = okStep(),
+  nextSendAt?: (calls: { key: string; at: number }[]) => number,
+  sendIntervalMs?: number,
+) {
   const calls: { key: string; at: number; signal: AbortSignal }[] = [];
   const network = { active: 0, max: 0 };
 
@@ -66,6 +71,8 @@ function createHarness(script: Step[] = [], fallback: Step = okStep()) {
     now: () => Date.now(),
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    nextSendAt: nextSendAt && (() => nextSendAt(calls)),
+    sendIntervalMs,
   });
   const sent = () => calls.map(({ key, at }) => [key, at]);
   return { queue, calls, network, sent };
@@ -126,6 +133,79 @@ describe("쿠팡윙 요청 큐", () => {
       await vi.advanceTimersByTimeAsync(0);
 
       expect(h.calls).toHaveLength(1);
+    });
+  });
+
+  describe("기준 1-1 — 요청 사이 간격은 바꿀 수 있다", () => {
+    it("간격을 200ms 로 주면 앞 요청이 끝나고 200ms 뒤에 다음 요청을 보낸다", async () => {
+      const h = createHarness([], okStep(), undefined, 200);
+      h.queue.enqueue("A", "a1", "a", recorder().listener);
+      h.queue.enqueue("A", "a2", "b", recorder().listener);
+      h.queue.enqueue("A", "a3", "c", recorder().listener);
+
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect(h.sent()).toEqual([
+        ["a", 0],
+        ["b", 300],
+        ["c", 600],
+      ]);
+    });
+  });
+
+  describe("기준 1-2 — IP 한도가 풀리는 시각까지 기다린다", () => {
+    it("다음 보낼 수 있는 시각이 1초 간격보다 늦으면 그 시각에 보낸다", async () => {
+      const h = createHarness([], okStep(), (calls) => (calls.length >= 1 ? 5_000 : 0));
+      h.queue.enqueue("A", "a1", "a", recorder().listener);
+      h.queue.enqueue("A", "a2", "b", recorder().listener);
+
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      expect(h.sent()).toEqual([
+        ["a", 0],
+        ["b", 5_000],
+      ]);
+    });
+
+    it("한도 때문에 기다리는 동안 대기자에게 알리고 그 시각을 대기 끝으로 보여 준다", async () => {
+      const h = createHarness([], okStep(), (calls) => (calls.length >= 1 ? 5_000 : 0));
+      h.queue.enqueue("A", "a1", "a", recorder().listener);
+      h.queue.enqueue("A", "a2", "b", recorder().listener);
+      const notified: string[] = [];
+      h.queue.subscribeStatus((owner) => notified.push(owner));
+
+      await vi.advanceTimersByTimeAsync(200);
+
+      expect({ notified, status: h.queue.getStatus("A") }).toEqual({
+        notified: ["A"],
+        status: { pausedUntil: 5_000, remaining: 1, waitReason: "limit" },
+      });
+    });
+
+    it("한도 대기가 끝나 보내기 시작하면 알리고 대기 표시가 사라진다", async () => {
+      const h = createHarness([], okStep(), (calls) => (calls.length >= 1 ? 5_000 : 0));
+      h.queue.enqueue("A", "a1", "a", recorder().listener);
+      h.queue.enqueue("A", "a2", "b", recorder().listener);
+      await vi.advanceTimersByTimeAsync(200);
+      const notified: string[] = [];
+      h.queue.subscribeStatus((owner) => notified.push(owner));
+
+      await vi.advanceTimersByTimeAsync(4_800);
+
+      expect({ notified, status: h.queue.getStatus("A") }).toEqual({
+        notified: ["A"],
+        status: { pausedUntil: null, remaining: 1 },
+      });
+    });
+
+    it("평소 요청 사이 간격(1초)은 대기로 보이지 않는다", async () => {
+      const h = createHarness();
+      h.queue.enqueue("A", "a1", "a", recorder().listener);
+      h.queue.enqueue("A", "a2", "b", recorder().listener);
+
+      await vi.advanceTimersByTimeAsync(200);
+
+      expect(h.queue.getStatus("A")).toEqual({ pausedUntil: null, remaining: 1 });
     });
   });
 

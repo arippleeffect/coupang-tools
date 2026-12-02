@@ -452,6 +452,15 @@ describe("기준 5 — onDisconnect 와 옛 포트", () => {
 
     expect(statuses).toEqual([{ pausedUntil: 1234, remaining: 5 }]);
   });
+
+  it("한도 대기의 STATUS 는 대기 사유까지 상태 구독자에게 전달된다", () => {
+    const { client, ports, statuses } = setup();
+    void client.request("a");
+
+    ports[0].emit({ type: "STATUS", pausedUntil: 1234, remaining: 5, waitReason: "limit" });
+
+    expect(statuses).toEqual([{ pausedUntil: 1234, remaining: 5, waitReason: "limit" }]);
+  });
 });
 
 describe("기준 6 — 전송 실패", () => {

@@ -24,4 +24,18 @@ describe("지표보기 실행 단위", () => {
     expect(runs.current()).toBeNull();
     expect(runs.isCurrent(run.generation)).toBe(false);
   });
+
+  it("미룬 시작은 이전 실행을 즉시 현재에서 빼되 요청 취소는 abortPrevious 를 부를 때까지 미룬다", () => {
+    const runs = createListRunController();
+    const first = runs.start();
+
+    const second = runs.startDeferred();
+
+    expect(runs.isCurrent(first.generation)).toBe(false);
+    expect(first.signal.aborted).toBe(false);
+    second.abortPrevious();
+    expect(first.signal.aborted).toBe(true);
+    expect(second.signal.aborted).toBe(false);
+    expect(runs.isCurrent(second.generation)).toBe(true);
+  });
 });

@@ -55,7 +55,8 @@ export async function handleViewProductMetrics(
   ctx: any,
   runs: ListRunController,
 ) {
-  const { generation, signal } = runs.start();
+  // 이전 실행의 취소는 새 목록 요청을 큐에 붙인 뒤로 미룬다 — 대기 중인 같은 키워드 항목을 이어받는다.
+  const { generation, signal, abortPrevious } = runs.startDeferred();
   const update = (product: ProductState) => {
     if (runs.isCurrent(generation)) store.updateProduct(product);
   };
@@ -84,11 +85,13 @@ export async function handleViewProductMetrics(
     }
 
     // 요청 과다 대기·재시도는 큐가 한다. 대기 중에는 로딩 카드에 "재시도 중 (n/10)" 를 표시한다.
-    const result = await fetchProducts(keyword, {
+    const request = fetchProducts(keyword, {
       signal,
       onAttempt: (n) =>
         store.getState().forEach((p) => update(loadingState(p, n))),
     });
+    abortPrevious();
+    const result = await request;
 
     products.forEach((product) => {
       const matched = result.find(
@@ -142,6 +145,7 @@ export async function handleViewProductMetrics(
       }),
     );
   } catch (error: any) {
+    abortPrevious();
     if (!runs.isCurrent(generation)) return;
     console.error("[handleViewProductMetrics] Caught error:", error);
 

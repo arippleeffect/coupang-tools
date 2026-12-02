@@ -21,7 +21,8 @@ function setup(opts: { auto?: boolean } = { auto: true }) {
       listener = fn;
       return unsubscribe;
     },
-    cancelAll: vi.fn(() => listener({ pausedUntil: null, remaining: 0 })),
+    // 실제 wingQueueClient.cancelAll 처럼 STATUS 를 직접 내보내지 않는다(내려가는 건 background STATUS 가 온 뒤).
+    cancelAll: vi.fn(),
   };
 
   let tick: (() => void) | null = null;
@@ -203,7 +204,7 @@ describe("mountQueueStatus", () => {
     expect(h.hasTimer()).toBe(false);
   });
 
-  it("[중지] 를 누르면 client.cancelAll() 이 불리고 상자가 내려간다", async () => {
+  it("[중지] 를 누르면 client.cancelAll() 이 불리고, background 의 숨김 STATUS 가 오면 상자가 내려간다", async () => {
     const h = start();
     h.send({ pausedUntil: h.now() + 10_000, remaining: 3 });
     await flush();
@@ -211,6 +212,10 @@ describe("mountQueueStatus", () => {
     act(() => h.stopButton().click());
 
     expect(h.client.cancelAll).toHaveBeenCalledTimes(1);
+    expect(h.boxes).toHaveLength(1);
+
+    h.send({ pausedUntil: null, remaining: 0 });
+
     expect(h.boxes).toHaveLength(0);
   });
 

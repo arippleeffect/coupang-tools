@@ -304,6 +304,26 @@ describe("지표보기를 다시 시작했을 때", () => {
     expect(toast).not.toHaveBeenCalled();
   });
 
+  it("새 목록 요청을 먼저 큐에 붙인 뒤 이전 실행의 요청을 취소한다", async () => {
+    parseCards.mockImplementation(() => [card("d1", "11", "1")]);
+    let firstSignal: AbortSignal | undefined;
+    let abortedAtSecondRequest: boolean | undefined;
+    fetchList
+      .mockImplementationOnce((_k, o) => {
+        firstSignal = o?.signal;
+        return new Promise(() => {});
+      })
+      .mockImplementationOnce(() => {
+        abortedAtSecondRequest = firstSignal?.aborted;
+        return new Promise(() => {});
+      });
+    void handleViewProductMetrics(store, toast, ctx, runs);
+    void handleViewProductMetrics(store, toast, ctx, runs);
+
+    expect(abortedAtSecondRequest).toBe(false);
+    expect(firstSignal?.aborted).toBe(true);
+  });
+
   it("이전 실행의 늦은 개별 성공은 새 실행의 카드를 바꾸지 않는다", async () => {
     parseCards.mockImplementation(() => [card("d1", "11", "1")]);
     const single = deferred<any>();

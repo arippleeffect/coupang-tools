@@ -57,6 +57,19 @@ describe("QueueStatusBox", () => {
     expect(el.querySelector('[role="status"]')!.textContent).toContain("남은 대기 0초");
   });
 
+  it("한도를 지키려는 대기면 막힘 대기와 다른 문구로 남은 초와 남은 요청을 보인다", () => {
+    const el = render({ pausedUntil: NOW + 12_000, remaining: 4, waitReason: "limit", now: NOW, onStop: vi.fn() });
+
+    const text = el.querySelector('[role="status"]')!.textContent;
+
+    expect({
+      limit: text?.includes("잠시 후 이어서 요청"),
+      seconds: text?.includes("12초"),
+      remaining: text?.includes("남은 요청 4건"),
+      blockedText: text?.includes("요청이 많아"),
+    }).toEqual({ limit: true, seconds: true, remaining: true, blockedText: false });
+  });
+
   it("pausedUntil 이 null 이어도 남은 대기 0초로 보인다", () => {
     const el = render({ pausedUntil: null, remaining: 2, now: NOW, onStop: vi.fn() });
     expect(el.querySelector('[role="status"]')!.textContent).toContain("남은 대기 0초");

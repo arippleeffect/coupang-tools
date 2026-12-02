@@ -19,6 +19,7 @@ export function shouldShowQueueStatus(
 export function QueueStatusBox({
   pausedUntil,
   remaining,
+  waitReason,
   now,
   onStop,
 }: QueueStatusBoxProps) {
@@ -45,8 +46,17 @@ export function QueueStatusBox({
       }}
     >
       <span role="status" aria-live="polite">
-        요청이 많아 잠시 기다리는 중
-        <span aria-hidden="true"> · 남은 대기 {seconds}초</span>
+        {waitReason === "limit" ? (
+          <>
+            잠시 후 이어서 요청
+            <span aria-hidden="true"> · {seconds}초</span>
+          </>
+        ) : (
+          <>
+            요청이 많아 잠시 기다리는 중
+            <span aria-hidden="true"> · 남은 대기 {seconds}초</span>
+          </>
+        )}
         {" · "}남은 요청 {remaining}건
       </span>
       <button type="button" onClick={onStop}>

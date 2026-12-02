@@ -17,7 +17,7 @@ import {
 } from "./wing-queue-types";
 
 /** 쿠팡윙 요청 한 번. 큐가 넘긴 signal 이 abort 되면 네트워크 작업을 끊어야 한다. */
-type WingExecutor = (key: string, signal: AbortSignal) => Promise<WingOutcome>;
+export type WingExecutor = (key: string, signal: AbortSignal) => Promise<WingOutcome>;
 
 export type WingQueueListener = {
   onAttempt?(n: number): void;
@@ -29,6 +29,10 @@ type WingQueueDeps = {
   now: () => number;
   setTimer: (fn: () => void, ms: number) => unknown;
   clearTimer: (handle: unknown) => void;
+  /** 실행기 쪽 한도(예: IP별 60초 건수)로 다음 요청을 보낼 수 있는 가장 이른 시각. 없으면 제한 없음. */
+  nextSendAt?: () => number;
+  /** 한 요청이 끝난 뒤 다음 요청까지 최소 간격. 없으면 SEND_INTERVAL_MS. */
+  sendIntervalMs?: number;
 };
 
 export interface WingQueue {
@@ -86,7 +90,17 @@ function executorFailure(err: unknown): WingFailure {
  * 쿠팡윙 상품 검색 요청 큐. 동시에 하나만, 앞 요청이 끝나고 1초 뒤(막힘 대기 중이면 대기 뒤)에 보낸다.
  * 브라우저 API 를 쓰지 않는다 — 시간·실행기는 주입한다.
  */
-export function createWingQueue({ execute, now, setTimer, clearTimer }: WingQueueDeps): WingQueue {
+/** 한도 대기가 이보다 짧으면(평소 요청 간격 등) 대기 안내를 띄우지 않는다. */
+const LIMIT_WAIT_SHOW_MS = 1_000;
+
+export function createWingQueue({
+  execute,
+  now,
+  setTimer,
+  clearTimer,
+  nextSendAt = () => 0,
+  sendIntervalMs = SEND_INTERVAL_MS,
+}: WingQueueDeps): WingQueue {
   const queued: Entry[] = [];
   let inFlight: Entry | null = null;
   let scheduler: "IDLE" | "SCHEDULED" | "EXECUTING" = "IDLE";
@@ -96,6 +110,8 @@ export function createWingQueue({ execute, now, setTimer, clearTimer }: WingQueu
 
   let pausedUntil = 0;
   let pauseEndPending = false;
+  /** 실행기 쪽 한도(nextSendAt) 때문에 기다리는 끝 시각. 대기 안내 상자에 막힘 대기와 같이 보인다. 0 이면 없음. */
+  let limitWaitUntil = 0;
   let consecutiveBlocks = 0;
   let lastFinishedAt = -Infinity;
   const cache = new Map<string, { data: PreMatchingSearchResponse; expiresAt: number }>();
@@ -155,11 +171,19 @@ export function createWingQueue({ execute, now, setTimer, clearTimer }: WingQueu
     clearTimer(timer);
     timer = null;
     scheduler = "IDLE";
+    limitWaitUntil = 0;
   }
 
-  function pump() {
+  /** 다음 전송을 예약한다. 한도 때문에 LIMIT_WAIT_SHOW_MS 넘게 기다리면 대기자에게 알린다(fx). */
+  function pump(fx: Effects) {
     if (scheduler !== "IDLE" || queued.length === 0) return;
-    const startAt = Math.max(lastFinishedAt + SEND_INTERVAL_MS, pausedUntil);
+    const baseAt = Math.max(lastFinishedAt + sendIntervalMs, pausedUntil);
+    const limitAt = nextSendAt();
+    const startAt = Math.max(baseAt, limitAt);
+    if (limitAt > baseAt && limitAt - now() >= LIMIT_WAIT_SHOW_MS) {
+      limitWaitUntil = limitAt;
+      addLiveOwners(fx);
+    }
     scheduler = "SCHEDULED";
     timer = setTimer(startNext, Math.max(0, startAt - now()));
   }
@@ -184,8 +208,9 @@ export function createWingQueue({ execute, now, setTimer, clearTimer }: WingQueu
     }, EXECUTE_TIMEOUT_MS);
 
     const fx = newEffects();
-    if (pauseEndPending) {
+    if (pauseEndPending || limitWaitUntil > 0) {
       pauseEndPending = false;
+      limitWaitUntil = 0;
       addLiveOwners(fx);
     }
 
@@ -217,7 +242,7 @@ export function createWingQueue({ execute, now, setTimer, clearTimer }: WingQueu
       handleOutcome(entry, outcome, fx);
     } finally {
       lastFinishedAt = now();
-      pump();
+      pump(fx);
     }
     flush(fx);
   }
@@ -340,7 +365,7 @@ export function createWingQueue({ execute, now, setTimer, clearTimer }: WingQueu
         });
       }
       fx.owners.add(owner);
-      pump();
+      pump(fx);
       flush(fx);
     },
 
@@ -376,8 +401,13 @@ export function createWingQueue({ execute, now, setTimer, clearTimer }: WingQueu
 
     getStatus(owner) {
       const remaining = liveWaitersOf(owner).length;
-      const paused = now() < pausedUntil && remaining > 0;
-      return { pausedUntil: paused ? pausedUntil : null, remaining };
+      const waitUntil = Math.max(pausedUntil, limitWaitUntil);
+      const paused = now() < waitUntil && remaining > 0;
+      if (!paused) return { pausedUntil: null, remaining };
+      // 막힘 대기가 한도 대기보다 길면 막힘으로 보인다(쿠팡이 막은 사실이 먼저다).
+      return limitWaitUntil > pausedUntil
+        ? { pausedUntil: waitUntil, remaining, waitReason: "limit" }
+        : { pausedUntil: waitUntil, remaining };
     },
 
     getPendingReqIds(owner) {

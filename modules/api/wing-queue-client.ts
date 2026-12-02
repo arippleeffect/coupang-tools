@@ -210,7 +210,11 @@ export function createWingQueueClient(
         settle(msg.clientReqId, msg.result);
         return;
       case "STATUS":
-        notifyStatus({ pausedUntil: msg.pausedUntil, remaining: msg.remaining });
+        notifyStatus(
+          msg.waitReason
+            ? { pausedUntil: msg.pausedUntil, remaining: msg.remaining, waitReason: msg.waitReason }
+            : { pausedUntil: msg.pausedUntil, remaining: msg.remaining },
+        );
         return;
       case "PONG":
         handlePong(conn, msg);
