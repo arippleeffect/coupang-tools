@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PreMatchingSearchResponse } from "@/types";
-import { createWingQueue } from "./wing-queue";
+import { createWingQueue, type WingQueue, type WingQueueListener } from "./wing-queue";
 import {
   bindWingQueuePort,
   createWingQueueHost,
@@ -53,10 +53,20 @@ type FakePortOptions = {
   tabId?: number;
   /** 이 종류의 메시지를 보내면 postMessage 가 throw 한다. */
   throwOn?: WingHostMessage["type"];
+  /** disconnect() 가 throw 한다(이미 끊긴 포트). */
+  disconnectThrows?: boolean;
+  /** disconnect() 가 이쪽 onDisconnect 리스너도 부른다. */
+  disconnectFiresOnDisconnect?: boolean;
 };
 
 /** content 쪽 끝을 흉내 내는 가짜 포트 */
-function createFakePort({ name = WING_QUEUE_PORT_NAME, tabId, throwOn }: FakePortOptions = {}) {
+function createFakePort({
+  name = WING_QUEUE_PORT_NAME,
+  tabId,
+  throwOn,
+  disconnectThrows = false,
+  disconnectFiresOnDisconnect = false,
+}: FakePortOptions = {}) {
   const sent: WingHostMessage[] = [];
   const messageListeners = new Set<(msg: WingClientMessage) => void>();
   const disconnectListeners = new Set<() => void>();
@@ -70,6 +80,8 @@ function createFakePort({ name = WING_QUEUE_PORT_NAME, tabId, throwOn }: FakePor
     },
     disconnect() {
       disconnectCalls += 1;
+      if (disconnectThrows) throw new Error("이미 끊긴 포트");
+      if (disconnectFiresOnDisconnect) for (const fn of [...disconnectListeners]) fn();
     },
     onMessage: {
       addListener: (fn) => void messageListeners.add(fn),
@@ -92,7 +104,43 @@ function createFakePort({ name = WING_QUEUE_PORT_NAME, tabId, throwOn }: FakePor
       for (const fn of [...disconnectListeners]) fn();
     },
     disconnectCalls: () => disconnectCalls,
+    /** [onMessage 리스너 수, onDisconnect 리스너 수] */
+    listenerCounts: () => [messageListeners.size, disconnectListeners.size],
     results: () => sent.filter((msg) => msg.type === "RESULT"),
+  };
+}
+
+/**
+ * 구독 해제를 무시하는 가짜 큐 — 끊긴 뒤에도 상태 알림·정산 콜백을 부를 수 있다.
+ * removeOwner 로 정리된 owner 를 기록한다.
+ */
+function createLeakyQueue() {
+  const statusSubscribers: Array<(owner: string) => void> = [];
+  const listeners: WingQueueListener[] = [];
+  const removedOwners: string[] = [];
+  const queue: WingQueue = {
+    enqueue: (_owner, _clientReqId, _keyword, listener) => void listeners.push(listener),
+    cancel: () => {},
+    removeOwner: (owner) => void removedOwners.push(owner),
+    getStatus: () => ({ pausedUntil: null, remaining: 0 }),
+    getPendingReqIds: () => [],
+    subscribeStatus: (fn) => {
+      statusSubscribers.push(fn);
+      return () => {};
+    },
+    subscribeWorkState: () => () => {},
+  };
+  return {
+    queue,
+    removedOwners,
+    /** 늦은 상태 알림·시도·정산을 한꺼번에 부른다. */
+    fireLateCallbacks(owner: string) {
+      for (const fn of statusSubscribers) fn(owner);
+      for (const listener of listeners) {
+        listener.onAttempt?.(2);
+        listener.onSettle(wingFailure("CANCELLED", WING_MESSAGES.CANCELLED));
+      }
+    },
   };
 }
 
@@ -259,6 +307,93 @@ describe("포트 배선", () => {
 
       expect([callsRightAfterThrow, a.disconnectCalls()]).toEqual([0, 1]);
     });
+
+    it("같은 틱에 전송이 여러 번 실패해도 disconnect 는 한 번이다", async () => {
+      const { a } = setup({}, { a: { throwOn: "PONG" } });
+      a.receive({ type: "PING", seq: 1 });
+      a.receive({ type: "PING", seq: 2 });
+      a.receive({ type: "PING", seq: 3 });
+
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(a.disconnectCalls()).toBe(1);
+    });
+
+    it("disconnect() 가 throw 해도 그 owner 의 대기 요청은 정리되어 실행되지 않는다", async () => {
+      const { executor, a } = setup({}, { a: { throwOn: "STATUS", disconnectThrows: true } });
+      a.receive(enqueue("r1", "k1"));
+      a.receive(enqueue("r2", "k2"));
+
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect([a.disconnectCalls(), executor.calls]).toEqual([1, []]);
+    });
+  });
+
+  describe("끊김 정리", () => {
+    it("끊기면 포트 리스너가 모두 해제된다", () => {
+      const { a } = setup();
+      const countsBeforeDrop = a.listenerCounts();
+
+      a.dropConnection();
+
+      expect([countsBeforeDrop, a.listenerCounts()]).toEqual([
+        [1, 1],
+        [0, 0],
+      ]);
+    });
+
+    it("큐가 구독을 풀지 않고 늦은 콜백을 불러도 끊긴 포트로는 보내지 않는다", () => {
+      const leaky = createLeakyQueue();
+      const a = createFakePort();
+      bindWingQueuePort(leaky.queue, a.port, "owner-a", EPOCH);
+      a.receive(enqueue("r1", "k1"));
+      a.dropConnection();
+
+      leaky.fireLateCallbacks("owner-a");
+
+      expect(a.sent).toEqual([]);
+    });
+
+    it("끊김 알림이 두 번 와도 owner 정리는 한 번이다", async () => {
+      const leaky = createLeakyQueue();
+      const a = createFakePort({ throwOn: "PONG", disconnectFiresOnDisconnect: true });
+      bindWingQueuePort(leaky.queue, a.port, "owner-a", EPOCH);
+      a.receive({ type: "PING", seq: 1 });
+
+      await Promise.resolve();
+      a.dropConnection();
+
+      expect(leaky.removedOwners).toEqual(["owner-a"]);
+    });
+
+    it("끊김 알림이 두 번 와도 다른 owner 는 영향받지 않는다", async () => {
+      const { executor, a, b } = setup(
+        {},
+        { a: { throwOn: "PONG", disconnectFiresOnDisconnect: true } },
+      );
+      a.receive(enqueue("r1", "k1"));
+      a.receive(enqueue("r2", "k2"));
+      b.receive(enqueue("r3", "k1"));
+      a.receive({ type: "PING", seq: 1 });
+
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect(b.results()).toEqual([okResult("r3", "k1")]);
+      expect([a.disconnectCalls(), executor.calls]).toEqual([1, ["k1"]]);
+    });
+  });
+
+  describe("알 수 없는 메시지", () => {
+    it("알 수 없는 type 과 null 은 무시하고 그 뒤 PING 에는 정상 응답한다", () => {
+      const { a } = setup();
+      a.receive({ type: "UNKNOWN" } as unknown as WingClientMessage);
+      a.receive(null as unknown as WingClientMessage);
+
+      a.receive({ type: "PING", seq: 3 });
+
+      expect(a.sent).toEqual([{ type: "PONG", seq: 3, workerEpoch: EPOCH, pending: [] }]);
+    });
   });
 });
 
@@ -290,6 +425,17 @@ describe("기준 8 — host", () => {
     const { connect } = setup();
     const first = connect({ tabId: 5 });
     const second = connect({ tabId: 5 });
+    first.receive(enqueue("r1", "k1"));
+
+    second.receive({ type: "PING", seq: 1 });
+
+    expect(second.sent.at(-1)).toEqual({ type: "PONG", seq: 1, workerEpoch: EPOCH, pending: [] });
+  });
+
+  it("탭 정보가 없는 두 포트도 owner 가 다르다", () => {
+    const { connect } = setup();
+    const first = connect();
+    const second = connect();
     first.receive(enqueue("r1", "k1"));
 
     second.receive({ type: "PING", seq: 1 });

@@ -41,6 +41,15 @@ describe("기준 7 — keep-alive", () => {
     expect(keepAlive.pings()).toBe(3);
   });
 
+  it("일이 없다는 알림만 받으면 타이머를 만들지 않고 ping 도 없다", () => {
+    const keepAlive = setup();
+
+    keepAlive.emit(false);
+    vi.advanceTimersByTime(60_000);
+
+    expect([vi.getTimerCount(), keepAlive.pings()]).toEqual([0, 0]);
+  });
+
   it("일이 있다는 알림을 두 번 받아도 타이머는 하나다", () => {
     const keepAlive = setup();
     keepAlive.emit(true);
