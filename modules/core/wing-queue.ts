@@ -84,7 +84,7 @@ function executorFailure(err: unknown): WingFailure {
 }
 
 /**
- * 쿠팡윙 pre-matching/search 요청 큐. 동시에 하나만, 앞 요청이 끝나고 1초 뒤(막힘 대기 중이면 대기 뒤)에 보낸다.
+ * 쿠팡윙 상품 검색 요청 큐. 동시에 하나만, 앞 요청이 끝나고 1초 뒤(막힘 대기 중이면 대기 뒤)에 보낸다.
  * 브라우저 API 를 쓰지 않는다 — 시간·실행기는 주입한다.
  */
 export function createWingQueue({ execute, now, setTimer, clearTimer }: WingQueueDeps): WingQueue {
