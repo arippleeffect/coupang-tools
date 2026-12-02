@@ -17,6 +17,9 @@ import {
 } from "@/modules/core/license-storage";
 import { activateLicense, deactivateLicense } from "@/modules/api/license";
 import { getOrCreateDeviceId } from "@/modules/core/device-id";
+import { createWingQueue } from "@/modules/core/wing-queue";
+import { createWingQueueHost } from "@/modules/core/wing-queue-port";
+import { executeWingSearch } from "@/modules/api/wing-search";
 
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_KEY;
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
@@ -111,6 +114,26 @@ async function validateLicenseOnAction(): Promise<LicenseCheckResult> {
 }
 
 export default defineBackground(() => {
+  // 쿠팡윙 요청 큐 — 모든 탭의 wing-queue 포트가 큐 하나를 공유한다.
+  const workerEpoch = crypto.randomUUID();
+  const wingQueue = createWingQueue({
+    execute: (key, signal) => executeWingSearch(key, signal),
+    now: Date.now,
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  });
+  const wingQueueHost = createWingQueueHost({
+    queue: wingQueue,
+    workerEpoch,
+    keepAlive: {
+      setInterval: (fn, ms) => setInterval(fn, ms),
+      clearInterval: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
+      ping: () => browser.runtime.getPlatformInfo(),
+    },
+  });
+  // SW 를 깨운 연결 이벤트를 놓치지 않도록 동기로 등록한다.
+  browser.runtime.onConnect.addListener(wingQueueHost.onConnect);
+
   // Handle extension icon click - always open license page
   browser.action.onClicked.addListener(async () => {
     const licensePageUrl = browser.runtime.getURL("/license.html");

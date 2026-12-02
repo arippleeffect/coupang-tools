@@ -8,5 +8,6 @@ export default defineConfig({
     version: "1.0.7",
     permissions: ["contextMenus", "cookies", "webNavigation", "storage"],
     host_permissions: ["https://wing.coupang.com/*"],
+    minimum_chrome_version: "114",
   },
 });
