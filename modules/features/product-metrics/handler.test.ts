@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { handleViewProductMetrics, createRetryHandler } from "./handler";
 import { createListRunController } from "./list-run";
-import { liElementsToProducts, getSearchKeywordFromUrl } from "./parser";
+import { liElementsToProducts, getSearchKeywordFromUrl, getProductListElement } from "./parser";
 import { ProductStore } from "@/modules/core/state";
 import { fetchProducts, fetchSingleProduct } from "@/modules/api/client";
 import { showLoginToast } from "@/modules/features/login/login-handler";
@@ -123,6 +123,21 @@ afterEach(() => {
 });
 
 describe("지표보기 일괄 요청 실패", () => {
+  it("이전 실행 카드가 로딩 중일 때 다시 눌러 목록을 못 읽으면 남은 카드가 모두 재시도 가능한 실패가 된다", async () => {
+    fetchList.mockReturnValue(deferred<any>().promise);
+    void handleViewProductMetrics(store, toast, ctx, runs);
+    vi.mocked(getProductListElement).mockImplementationOnce(() => {
+      throw { code: "NO_PRODUCT_LIST", message: "쿠팡 제품 리스트를 찾을 수 없습니다." };
+    });
+
+    await handleViewProductMetrics(store, toast, ctx, runs);
+
+    expect(statusOf(store)).toEqual([
+      ["d1", "FAIL", undefined],
+      ["d2", "FAIL", undefined],
+    ]);
+  });
+
   it.each(["CANCELLED", "QUEUE_DISCONNECTED"])(
     "%s 로 끝나면 모든 카드가 재시도 가능한 실패가 되고 지표 상자와 화면에 토스트 없이 남는다",
     async (code) => {

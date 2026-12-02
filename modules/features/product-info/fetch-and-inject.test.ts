@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   fetchAndInjectProductInfo,
   invalidateDetailRequest,
+  notifyDetailNavigation,
   setupLazyProductInfo,
 } from "./index";
 import {
@@ -342,6 +343,22 @@ describe("상세 페이지 soft-nav", () => {
     expect(first.signal.aborted).toBe(true);
   });
 
+  it.each([
+    ["다른 상품으로", "/vp/products/2?itemId=B"],
+    ["상품 id 가 없는 화면으로", "/other"],
+  ])(
+    "상세 컨테이너가 떨어져 나간 뒤 %s 이동했다는 알림이 오면 진행 중 요청을 취소한다",
+    async (_name, path) => {
+      const first = await startOnProduct("/vp/products/1?itemId=A");
+      detailRoot().remove();
+      history.pushState({}, "", path);
+
+      notifyDetailNavigation();
+
+      expect(first.signal.aborted).toBe(true);
+    },
+  );
+
   it("상세 영역 변경 뒤 라이선스가 유효하지 않으면 이전 요청을 취소한다", async () => {
     const first = await startOnProduct("/vp/products/1?itemId=A");
     license.mockResolvedValue({ valid: false, reason: "NOT_FOUND" });
@@ -410,4 +427,28 @@ describe("빠른 연속 이동 A→B→C 에서 늦게 끝난 이전 이동", ()
       expect(pending.at(-1)!.signal.aborted).toBe(false);
     },
   );
+});
+
+describe("라이선스 확인 중 다른 상품으로 바뀐 것을 상세 영역 변경으로 바로 감지", () => {
+  it("디바운스가 끝나기 전에 이전 상품의 라이선스 확인이 끝나도 이전 상품은 요청하지 않고 새 상품만 요청한다", async () => {
+    vi.useFakeTimers();
+    history.replaceState({}, "", "/vp/products/1?itemId=A");
+    setupLazyProductInfo();
+    await vi.advanceTimersByTimeAsync(0);
+    let resolveB!: (v: { valid: boolean }) => void;
+    license.mockImplementationOnce(() => new Promise((r) => (resolveB = r)));
+    const root = document.querySelector(".prod-atf-contents")!;
+    history.pushState({}, "", "/vp/products/2?itemId=B");
+    root.append(document.createElement("div"));
+    await vi.advanceTimersByTimeAsync(300);
+    history.pushState({}, "", "/vp/products/3?itemId=C");
+    root.append(document.createElement("div"));
+    await vi.advanceTimersByTimeAsync(50);
+
+    resolveB({ valid: true });
+    await vi.advanceTimersByTimeAsync(300);
+
+    expect(pending.map((p) => p.key)).toEqual(["A", "C"]);
+    expect(pending.at(-1)!.signal.aborted).toBe(false);
+  });
 });

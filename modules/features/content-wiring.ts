@@ -7,6 +7,7 @@ import { showLoginToast } from "@/modules/features/login/login-handler";
 import { handleVendorReturnExport } from "@/modules/features/excel-export";
 import { createRetryHandler } from "./product-metrics/handler";
 import { resetMetricsPage } from "./product-metrics/reset";
+import { notifyDetailNavigation } from "./product-info";
 import type { ListRunController } from "./product-metrics/list-run";
 
 type RenderErrorToast = (ctx: any, message: string, code?: string) => Promise<void>;
@@ -30,6 +31,8 @@ export type WireMetricsContentDeps = {
     runs: ListRunController,
   ) => Promise<void>;
   renderErrorToast: RenderErrorToast;
+  /** 상세 화면에 페이지 이동을 알린다. 기본은 product-info 의 알림 함수 */
+  notifyDetailNavigation?: () => void;
 };
 
 /**
@@ -76,6 +79,7 @@ export function wireMetricsContent(deps: WireMetricsContentDeps) {
 
     if (msg.type === MESSAGE_TYPE.EXCEL_DOWNLOAD_BANNER_INIT) {
       resetMetricsPage(store, runs, deps.resetBanner);
+      (deps.notifyDetailNavigation ?? notifyDetailNavigation)();
     }
 
     if (msg.type === MESSAGE_TYPE.VIEW_PRODUCT_METRICS) {

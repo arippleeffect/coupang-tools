@@ -49,6 +49,17 @@ export function invalidateDetailRequest({ abort }: { abort: boolean }) {
   }
 }
 
+// 상세 페이지 이동 알림 처리기. setupLazyProductInfo 가 리스너를 붙일 때 등록한다.
+let onDetailNavigation: (() => void) | null = null;
+
+/**
+ * background 의 history 상태 변경 알림을 상세 쪽에 전한다. 상세 컨테이너가 교체·분리돼
+ * MutationObserver 가 울리지 않아도 이전 상품 요청을 큐에서 빼기 위한 것이다.
+ */
+export function notifyDetailNavigation() {
+  onDetailNavigation?.();
+}
+
 async function injectLicenseRequiredBanner() {
   const root = document.querySelector(SELECTORS.PRODUCT_DETAIL_CONTAINER);
   if (!root) return;
@@ -344,7 +355,10 @@ export function setupLazyProductInfo() {
       // pushState soft-nav 는 hashchange/popstate 없이 여기만 발화한다. ensure() 의
       // 150ms 디바운스 밖에서 상품 변경을 동기 감지하면 즉시 이전 in-flight 요청을
       // 무효화해, 그 창 동안 도착하는 이전 상품 응답의 isLatest 통과를 막는다.
+      // 탐색 세대도 바로 올려, 라이선스 확인 중이던 이전 체인이 디바운스 창 안에
+      // 끝나도 요청을 되살리지 못하게 한다(같은 상품의 반복 호출은 세대를 건드리지 않는다).
       if (shouldInvalidateOnMutation(getIdFromLocation(), lastRenderedPid)) {
+        navGeneration += 1;
         invalidateDetailRequest({ abort: true });
       }
       ensure();
@@ -384,6 +398,17 @@ export function setupLazyProductInfo() {
 
     window.addEventListener("hashchange", reMount);
     window.addEventListener("popstate", reMount);
+
+    // history 상태 변경 알림: URL 상품이 마지막 상품과 다르면(없어진 경우 포함) 이전
+    // 요청을 큐에서 뺀다. 상품 id 가 없어지면 ensure() 와 같이 lastRenderedPid 를 비우고,
+    // 다른 상품이면 그대로 두어 MO·ensure 가 상품 변경으로 보고 새로 요청하게 한다.
+    onDetailNavigation = () => {
+      const syncId = getIdFromLocation();
+      if (syncId === lastRenderedPid) return;
+      navGeneration += 1;
+      if (!syncId) lastRenderedPid = null;
+      invalidateDetailRequest({ abort: true });
+    };
   };
 
   if (

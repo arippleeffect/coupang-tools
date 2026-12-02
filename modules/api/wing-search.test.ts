@@ -312,14 +312,34 @@ describe("AC2 보강 — 조기 판정 뒤 남은 본문 정리", () => {
     "%s 응답이면 판정을 돌려주기 전에 남은 본문 전송을 끊는다",
     async (_name, status, type, expected) => {
       const { res, body } = endlessBodyRes(status, type);
-      const { deps, requests } = makeDeps({ fetch: async () => res });
+      const { deps } = makeDeps({ fetch: async () => res });
 
       const out = await executeWingSearch("k", new AbortController().signal, deps);
 
       expect(out).toEqual(expected);
-      expect(body.cancelled || requests[0].init.signal?.aborted).toBe(true);
+      expect(body.cancelled).toBe(true);
     },
   );
+
+  it("본문 취소가 끝나기 전에는 판정을 돌려주지 않는다", async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      pull: () => neverSettles<void>(),
+      cancel: () => neverSettles<void>(),
+    });
+    const res = new Response(stream, {
+      status: 429,
+      headers: { "content-type": "application/json" },
+    });
+    const { deps } = makeDeps({ fetch: async () => res });
+    const outcome = { settled: false };
+
+    void executeWingSearch("k", new AbortController().signal, deps).then(() => {
+      outcome.settled = true;
+    });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(outcome.settled).toBe(false);
+  });
 });
 
 describe("AC4 요청 모양", () => {

@@ -48,6 +48,7 @@ function setup() {
     mountQueueStatus: vi.fn(() => () => {}),
     handleViewProductMetrics: vi.fn(async () => {}),
     renderErrorToast: vi.fn(async () => {}),
+    notifyDetailNavigation: vi.fn(),
   };
   return { store, runs, deps };
 }
@@ -114,6 +115,15 @@ describe("목록 페이지 content 배선", () => {
     expect(store.getState()).toEqual([]);
     expect(deps.resetBanner).toHaveBeenCalledTimes(1);
     expect(loginToast).not.toHaveBeenCalled();
+  });
+
+  it("페이지 이동 알림을 받으면 상세 화면에도 이동을 한 번 알린다", async () => {
+    const { deps } = setup();
+    const { onMessage } = wireMetricsContent(deps);
+
+    await onMessage({ type: MESSAGE_TYPE.EXCEL_DOWNLOAD_BANNER_INIT });
+
+    expect(deps.notifyDetailNavigation).toHaveBeenCalledTimes(1);
   });
 
   it("지표보기 요청을 받으면 같은 실행 단위로 지표보기를 시작한다", async () => {

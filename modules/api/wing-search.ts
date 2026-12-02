@@ -104,18 +104,19 @@ export async function executeWingSearch(
 
     // 본문을 읽지 않고 판정하는 경로는 남은 본문 전송을 끊는다. 큐는 실행기가
     // 돌아오면 다음 요청을 보내므로, 느린 본문 전송이 다음 요청과 겹치면 안 된다.
-    const discardBody = () => {
-      res.body?.cancel().catch(() => {});
+    // 취소가 끝나지 않아도 실행 전체 마감(aborted 와의 경쟁)이 끊는다.
+    const discardBody = async () => {
+      await res.body?.cancel().catch(() => {});
     };
 
     if (res.status === 429) {
-      discardBody();
+      await discardBody();
       return { kind: "blocked" };
     }
 
     const contentType = res.headers.get("content-type");
     if (contentType && !contentType.includes("application/json")) {
-      discardBody();
+      await discardBody();
       return { kind: "html" };
     }
 

@@ -173,10 +173,14 @@ export async function handleViewProductMetrics(
       return;
     }
 
-    // 어느 분기든 카드를 LOADING 으로 남기지 않는다.
-    products.forEach((product) =>
-      store.updateProduct({ ...product, status: "FAIL", retryAttempt: undefined }),
-    );
+    // 어느 분기든 카드를 LOADING 으로 남기지 않는다. 목록을 못 읽어 이번 실행 카드가
+    // 없으면, 스토어에 남은 이전 실행(취소됨·늦은 정산은 무시됨) 카드도 여기서 끝낸다.
+    store
+      .getState()
+      .filter((product) => product.status === "LOADING")
+      .forEach((product) =>
+        store.updateProduct({ ...product, status: "FAIL", retryAttempt: undefined }),
+      );
     if (failure === "FAIL_SILENT") return;
 
     await renderErrorToast(ctx, error?.message ?? error?.error, error?.code);
