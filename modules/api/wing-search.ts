@@ -73,6 +73,8 @@ export async function executeWingSearch(
         failure: wingFailure("NO_XSRF_TOKEN", WING_MESSAGES.NO_XSRF_TOKEN),
       };
     }
+    // 쿠키를 기다리는 사이 마감·큐 abort 가 났으면 요청을 보내지 않는다.
+    if (ac.signal.aborted) return { kind: "error", failure: timeoutFailure() };
 
     let res: Response;
     try {
@@ -100,10 +102,20 @@ export async function executeWingSearch(
       };
     }
 
-    if (res.status === 429) return { kind: "blocked" };
+    // 본문을 읽지 않고 판정하는 경로는 남은 본문 전송을 끊는다. 큐는 실행기가
+    // 돌아오면 다음 요청을 보내므로, 느린 본문 전송이 다음 요청과 겹치면 안 된다.
+    const discardBody = () => {
+      res.body?.cancel().catch(() => {});
+    };
+
+    if (res.status === 429) {
+      discardBody();
+      return { kind: "blocked" };
+    }
 
     const contentType = res.headers.get("content-type");
     if (contentType && !contentType.includes("application/json")) {
+      discardBody();
       return { kind: "html" };
     }
 

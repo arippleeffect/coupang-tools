@@ -34,6 +34,7 @@ const license = vi.mocked(validateLicenseOnAction);
 const errorToast = vi.mocked(showErrorToast);
 
 type Pending = {
+  key: string;
   signal: AbortSignal;
   onAttempt?: (n: number) => void;
   resolve: (v: any) => void;
@@ -83,9 +84,9 @@ beforeEach(() => {
   vi.mocked(injectFailProductInfo).mockReset();
   pending = [];
   fetchSingle.mockImplementation(
-    (_key, opts) =>
+    (key, opts) =>
       new Promise((resolve, reject) => {
-        pending.push({ signal: opts!.signal!, onAttempt: opts!.onAttempt, resolve, reject });
+        pending.push({ key, signal: opts!.signal!, onAttempt: opts!.onAttempt, resolve, reject });
       }),
   );
   license.mockResolvedValue({ valid: true });
@@ -327,6 +328,20 @@ describe("상세 페이지 soft-nav", () => {
     expect(first.signal.aborted).toBe(true);
   });
 
+  it("상품 화면에서 상품 id 가 없는 화면으로 바뀐 뒤 상세 영역이 바뀌면 진행 중 요청을 취소한다", async () => {
+    const first = await startOnProduct("/vp/products/1?itemId=A");
+    const banner = document.createElement("div");
+    banner.className = "ct-prodinfo";
+    detailRoot().append(banner);
+    await vi.advanceTimersByTimeAsync(300);
+    history.pushState({}, "", "/other");
+
+    detailRoot().append(document.createElement("div"));
+    await vi.advanceTimersByTimeAsync(300);
+
+    expect(first.signal.aborted).toBe(true);
+  });
+
   it("상세 영역 변경 뒤 라이선스가 유효하지 않으면 이전 요청을 취소한다", async () => {
     const first = await startOnProduct("/vp/products/1?itemId=A");
     license.mockResolvedValue({ valid: false, reason: "NOT_FOUND" });
@@ -341,4 +356,58 @@ describe("상세 페이지 soft-nav", () => {
 
     expect(first.signal.aborted).toBe(true);
   });
+});
+
+describe("빠른 연속 이동 A→B→C 에서 늦게 끝난 이전 이동", () => {
+  type LicenseResult = Awaited<ReturnType<typeof validateLicenseOnAction>>;
+
+  function licenseCheck() {
+    let resolve!: (v: LicenseResult) => void;
+    const promise = new Promise<LicenseResult>((r) => (resolve = r));
+    return { promise, resolve };
+  }
+
+  async function startOnProductA() {
+    vi.useFakeTimers();
+    history.replaceState({}, "", "/vp/products/1?itemId=A");
+    setupLazyProductInfo();
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  const byDomChange = async (path: string) => {
+    history.pushState({}, "", path);
+    document.querySelector(".prod-atf-contents")!.append(document.createElement("div"));
+    await vi.advanceTimersByTimeAsync(300);
+  };
+
+  const byPopstate = async (path: string) => {
+    history.pushState({}, "", path);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await vi.advanceTimersByTimeAsync(300);
+  };
+
+  it.each([
+    ["상세 영역 변경", byDomChange],
+    ["popstate", byPopstate],
+  ] as const)(
+    "%s 경로: B 의 라이선스 확인이 C 보다 늦게 끝나도 C 요청이 마지막으로 살아 있고 B 는 요청하지 않는다",
+    async (_name, navigate) => {
+      await startOnProductA();
+      const checkB = licenseCheck();
+      const checkC = licenseCheck();
+      license
+        .mockImplementationOnce(() => checkB.promise)
+        .mockImplementationOnce(() => checkC.promise);
+      await navigate("/vp/products/2?itemId=B");
+      await navigate("/vp/products/3?itemId=C");
+      checkC.resolve({ valid: true });
+      await vi.advanceTimersByTimeAsync(0);
+
+      checkB.resolve({ valid: true });
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(pending.map((p) => p.key)).toEqual(["A", "C"]);
+      expect(pending.at(-1)!.signal.aborted).toBe(false);
+    },
+  );
 });

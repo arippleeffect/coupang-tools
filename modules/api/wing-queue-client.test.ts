@@ -353,6 +353,32 @@ describe("기준 4 — 주기 PONG 누락", () => {
     expect(a.result).toBeUndefined();
   });
 
+  it("응답 없는 연결에서 19초마다 즉시 PING 이 나가도 주기 틱 PONG 이 2번 빠지면 끊는다", async () => {
+    const { client, ports, fire } = setup();
+    const a = track(client.request("a"));
+    setInterval(() => fire("visibilitychange"), 19_000);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(ports[0].disconnected).toBe(true);
+    expect(a.result).toMatchObject(DISCONNECTED);
+  });
+
+  it("대기 요청이 0 이 됐다가 새로 생기면 이전 묶음의 주기 PONG 누락을 물려받지 않는다", async () => {
+    const { client, ports } = setup();
+    void client.request("a");
+    const [idA] = enqueueIds(ports[0]);
+    answerLastPing(ports[0], [idA]);
+    await vi.advanceTimersByTimeAsync(40_000);
+    ports[0].emit({ type: "RESULT", clientReqId: idA, result: OK });
+    const b = track(client.request("b"));
+
+    await vi.advanceTimersByTimeAsync(40_000);
+
+    expect(ports[0].disconnected).toBe(false);
+    expect(b.result).toBeUndefined();
+  });
+
   it("port.disconnect() 가 동기로 onDisconnect 를 불러도 정산과 상태 알림은 한 번이다", async () => {
     const { client, ports, statuses } = setup();
     const a = track(client.request("a"));

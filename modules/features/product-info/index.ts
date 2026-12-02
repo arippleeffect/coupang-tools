@@ -289,6 +289,10 @@ export function setupLazyProductInfo() {
     // soft-nav 로 상품이 바뀌면(curId !== lastRenderedPid) stale 배너가 남아 있어도
     // 새 요청을 트리거하기 위한 기준값.
     let lastRenderedPid: string | null = activeId;
+    // 탐색 세대. ensure()/reMount() 체인이 시작될 때 올리고, 각 await 뒤 바뀌었으면
+    // 더 새 탐색이 화면을 책임지므로 이 체인은 아무것도 하지 않고 끝낸다.
+    // (늦게 끝난 이전 체인이 새 요청을 abort 하고 이전 상품 지표를 띄우는 것을 막는다)
+    let navGeneration = 0;
     fetchAndInjectProductInfo(activeId);
 
     const root = document.querySelector(SELECTORS.PRODUCT_DETAIL_CONTAINER);
@@ -302,12 +306,23 @@ export function setupLazyProductInfo() {
       // 재요청 조건: 배너가 없거나(초기/쿠팡 재렌더로 제거됨) 상품이 바뀌었을 때(soft-nav).
       // 배너가 있고 상품도 그대로면(정상 상태) 재요청하지 않아 MutationObserver 루프를 막는다.
       // stale A 배너가 남아 있어도 상품이 B 로 바뀌면 B fetch 를 막지 않는다.
-      if (banner && !productChanged) return;
+      if (banner && !productChanged) {
+        // 상품 id 가 없는 화면으로 SPA 이동했으면 이전 상품 요청을 큐에서 뺀다.
+        // lastRenderedPid 를 비워 MutationObserver 가 반복 호출해도 한 번만 처리한다.
+        if (!syncId && lastRenderedPid) {
+          navGeneration += 1;
+          lastRenderedPid = null;
+          invalidateDetailRequest({ abort: true });
+        }
+        return;
+      }
+      const gen = ++navGeneration;
       // 재요청 확정 → license 체인/getIdFromLocationAsync 등 async 작업 전에 즉시
       // 이전 in-flight 요청을 스테일 처리한다. 그래야 async gap 동안 도착하는 이전
       // 상품 응답이 isLatest 가드에서 걸러진다. 상품이 바뀌었으면 큐에서도 바로 뺀다.
       invalidateDetailRequest({ abort: productChanged });
       const curId = await getIdFromLocationAsync();
+      if (gen !== navGeneration) return;
       if (!curId) {
         invalidateDetailRequest({ abort: true });
         return;
@@ -315,6 +330,7 @@ export function setupLazyProductInfo() {
       lastRenderedPid = curId;
       injectLicenseCheckingInfo();
       const licenseResult = await validateLicenseOnAction();
+      if (gen !== navGeneration) return;
       if (!licenseResult.valid) {
         invalidateDetailRequest({ abort: true });
         await injectLicenseRequiredBanner();
@@ -343,12 +359,16 @@ export function setupLazyProductInfo() {
       invalidateDetailRequest({
         abort: shouldInvalidateOnMutation(getIdFromLocation(), lastRenderedPid),
       });
+      const gen = ++navGeneration;
       setTimeout(async () => {
+        if (gen !== navGeneration) return;
         const nid = await getIdFromLocationAsync();
+        if (gen !== navGeneration) return;
         if (nid) {
           lastRenderedPid = nid;
           injectLicenseCheckingInfo();
           const licenseResult = await validateLicenseOnAction();
+          if (gen !== navGeneration) return;
           if (!licenseResult.valid) {
             invalidateDetailRequest({ abort: true });
             await injectLicenseRequiredBanner();

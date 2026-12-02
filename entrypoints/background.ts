@@ -1,8 +1,6 @@
 import {
   COUPANG_COOKIE_KEY,
   MESSAGE_TYPE,
-  MessageResponse,
-  PreMatchingSearchResponse,
   LicenseActivateResponse,
   LicenseInfo,
   LicenseCheckResult,
@@ -286,11 +284,7 @@ export default defineBackground(() => {
         | { type: MESSAGE_TYPE.LICENSE_DEACTIVATE }
         | { type: MESSAGE_TYPE.LICENSE_VALIDATE },
       sender,
-      sendResponse: (
-        response:
-          | MessageResponse<PreMatchingSearchResponse>
-          | LicenseActivateResponse,
-      ) => void,
+      sendResponse: (response: LicenseActivateResponse) => void,
     ) => {
       (async () => {
         if (msg.type === MESSAGE_TYPE.LICENSE_CHECK) {

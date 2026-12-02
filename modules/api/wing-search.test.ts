@@ -288,6 +288,40 @@ describe("AC3 20초 실행 마감", () => {
   });
 });
 
+describe("AC2 보강 — 조기 판정 뒤 남은 본문 정리", () => {
+  // 본문이 끝나지 않는 응답. 본문 스트림이 취소되면 기록한다.
+  const endlessBodyRes = (status: number, type: string) => {
+    const body = { cancelled: false };
+    const stream = new ReadableStream<Uint8Array>({
+      pull: () => neverSettles<void>(),
+      cancel: () => {
+        body.cancelled = true;
+      },
+    });
+    const res = new Response(stream, {
+      status,
+      headers: { "content-type": type },
+    });
+    return { res, body };
+  };
+
+  it.each([
+    ["429", 429, "application/json", { kind: "blocked" }],
+    ["text/html", 200, "text/html", { kind: "html" }],
+  ] as const)(
+    "%s 응답이면 판정을 돌려주기 전에 남은 본문 전송을 끊는다",
+    async (_name, status, type, expected) => {
+      const { res, body } = endlessBodyRes(status, type);
+      const { deps, requests } = makeDeps({ fetch: async () => res });
+
+      const out = await executeWingSearch("k", new AbortController().signal, deps);
+
+      expect(out).toEqual(expected);
+      expect(body.cancelled || requests[0].init.signal?.aborted).toBe(true);
+    },
+  );
+});
+
 describe("AC4 요청 모양", () => {
   it("URL·method·헤더·credentials·body 가 기존 요청과 같다", async () => {
     const { deps, requests } = makeDeps({
@@ -397,6 +431,27 @@ describe("AC3 보강 — 리스너·타이머 정리", () => {
     await executeWingSearch("k", new AbortController().signal, deps);
 
     expect(timers.every((t) => t.cleared)).toBe(true);
+  });
+
+  it("쿠키 읽기가 마감 뒤에 끝나면 fetch 를 부르지 않고 시간 초과 실패다", async () => {
+    let releaseCookies!: () => void;
+    const cookiesReady = new Promise<void>((r) => (releaseCookies = r));
+    const { deps, timers, requests } = makeDeps({
+      getCookie: async (name) => {
+        await cookiesReady;
+        return { "XSRF-TOKEN": "tok", sxSessionId: "sess" }[name];
+      },
+      fetch: async () => jsonRes(OK_DATA),
+    });
+    const pending = executeWingSearch("k", new AbortController().signal, deps);
+    timers[0].fn();
+
+    releaseCookies();
+    const out = await pending;
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(out).toMatchObject(TIMEOUT_FAILURE);
+    expect(requests).toHaveLength(0);
   });
 
   it("실행 중 큐 abort 경로에서도 마감 타이머를 해제한다", async () => {

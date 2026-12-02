@@ -47,10 +47,11 @@ type Connection = {
   generation: number;
   open: boolean;
   workerEpoch: string | null;
-  /** 지금 기다리는 PONG 의 seq */
+  /** 마지막으로 보낸 PING(즉시·주기)의 seq. 그 PONG 을 받으면 null */
   awaitingSeq: number | null;
-  lastPingAt: number;
-  lastPingPeriodic: boolean;
+  /** 아직 PONG 을 못 받은 주기 PING 의 seq. 즉시 PING 이 덮어쓰지 않는다 */
+  periodicSeq: number | null;
+  periodicSentAt: number;
   missed: number;
 };
 
@@ -98,7 +99,14 @@ export function createWingQueueClient(
     if (!entry) return;
     pending.delete(id);
     entry.detachAbort();
-    if (pending.size === 0) stopTimer();
+    if (pending.size === 0) {
+      stopTimer();
+      // 다음 대기 묶음이 이전 묶음의 누락 셈을 물려받지 않게 한다.
+      if (current) {
+        current.missed = 0;
+        current.periodicSeq = null;
+      }
+    }
     entry.resolve(result);
   }
 
@@ -134,8 +142,10 @@ export function createWingQueueClient(
   function sendPing(conn: Connection, periodic: boolean) {
     const seq = nextSeq++;
     conn.awaitingSeq = seq;
-    conn.lastPingAt = Date.now();
-    conn.lastPingPeriodic = periodic;
+    if (periodic) {
+      conn.periodicSeq = seq;
+      conn.periodicSentAt = Date.now();
+    }
     send(conn, { type: "PING", seq });
   }
 
@@ -147,11 +157,10 @@ export function createWingQueueClient(
     timer = null;
     const conn = current;
     if (!conn || pending.size === 0) return;
-    // 즉시 PING 은 누락 셈에 넣지 않는다.
+    // 주기 PING 의 미응답만 센다. 즉시 PING 은 셈에 넣지도, 셈을 지우지도 않는다.
     if (
-      conn.awaitingSeq !== null &&
-      conn.lastPingPeriodic &&
-      Date.now() - conn.lastPingAt >= KEEP_ALIVE_MS
+      conn.periodicSeq !== null &&
+      Date.now() - conn.periodicSentAt >= KEEP_ALIVE_MS
     ) {
       conn.missed += 1;
     }
@@ -167,8 +176,10 @@ export function createWingQueueClient(
     conn: Connection,
     msg: Extract<WingHostMessage, { type: "PONG" }>,
   ) {
-    if (msg.seq !== conn.awaitingSeq) return;
-    conn.awaitingSeq = null;
+    if (msg.seq !== conn.awaitingSeq && msg.seq !== conn.periodicSeq) return;
+    // 포트는 순서를 지키므로 이 PONG 이 오면 그 앞의 주기 PING 도 응답된 셈이다.
+    if (msg.seq === conn.awaitingSeq) conn.awaitingSeq = null;
+    conn.periodicSeq = null;
     conn.missed = 0;
     if (conn.workerEpoch === null) {
       conn.workerEpoch = msg.workerEpoch;
@@ -229,8 +240,8 @@ export function createWingQueueClient(
       open: true,
       workerEpoch: null,
       awaitingSeq: null,
-      lastPingAt: 0,
-      lastPingPeriodic: false,
+      periodicSeq: null,
+      periodicSentAt: 0,
       missed: 0,
     };
     port.onMessage.addListener((msg) => handleMessage(conn, msg));
