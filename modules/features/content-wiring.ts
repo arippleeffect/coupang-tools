@@ -12,7 +12,7 @@ import type { ListRunController } from "./product-metrics/list-run";
 
 type RenderErrorToast = (ctx: any, message: string, code?: string) => Promise<void>;
 
-export type WireMetricsContentDeps = {
+type WireMetricsContentDeps = {
   ctx: ContentScriptContext;
   store: ProductStore;
   runs: ListRunController;

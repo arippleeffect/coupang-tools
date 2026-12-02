@@ -113,7 +113,7 @@ export default defineBackground(() => {
   // 쿠팡윙 요청 큐 — 모든 탭의 wing-queue 포트가 큐 하나를 공유한다.
   const workerEpoch = crypto.randomUUID();
   const wingQueue = createWingQueue({
-    execute: (key, signal) => executeWingSearch(key, signal),
+    execute: executeWingSearch,
     now: Date.now,
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),

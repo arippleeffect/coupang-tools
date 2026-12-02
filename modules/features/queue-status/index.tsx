@@ -10,7 +10,7 @@ export type QueueStatusUi = {
   remove(): void;
 };
 
-export type QueueStatusClient = {
+type QueueStatusClient = {
   subscribeStatus(fn: (status: WingQueueStatus) => void): () => void;
   cancelAll(): void;
 };
@@ -25,7 +25,7 @@ export type MountQueueStatusOptions = {
 };
 
 /** 기존 토스트(bottom: 20px) 위에 띄우는 shadow root overlay. */
-export async function createQueueStatusUi(
+async function createQueueStatusUi(
   ctx: ContentScriptContext,
 ): Promise<QueueStatusUi> {
   let root: ReactDOM.Root | null = null;

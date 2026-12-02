@@ -22,7 +22,7 @@ export type WingQueuePortLike = {
 
 export type WingWindowEvent = "pagehide" | "pageshow" | "visibilitychange";
 
-export type WingQueueClientDeps = {
+type WingQueueClientDeps = {
   connect: () => WingQueuePortLike;
   /** 한 번 울리는 타이머(setTimeout 꼴) */
   setTimer: (fn: () => void, ms: number) => unknown;

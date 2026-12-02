@@ -1,5 +1,5 @@
 /** 지표보기 한 번의 실행. 그 실행의 요청은 모두 이 signal 로 묶인다. */
-export type ListRun = { generation: number; signal: AbortSignal };
+type ListRun = { generation: number; signal: AbortSignal };
 
 export type ListRunController = {
   /** 이전 실행을 취소하고 새 실행을 시작한다. */

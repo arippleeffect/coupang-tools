@@ -23,6 +23,10 @@ function productKey(p: ProductState): string | undefined {
   return p.itemId || p.productId || undefined;
 }
 
+function loadingState(product: ProductState, retryAttempt?: number): ProductState {
+  return { ...product, status: "LOADING", retryAttempt, data: undefined };
+}
+
 function completeState(product: ProductState, matched: CoupangProduct): ProductState {
   return {
     ...product,
@@ -55,14 +59,12 @@ export async function handleViewProductMetrics(
   const update = (product: ProductState) => {
     if (runs.isCurrent(generation)) store.updateProduct(product);
   };
-  let products: ProductState[] = [];
-
   try {
     initMetricsStyle();
 
     const productListElement = getProductListElement();
     const liElements = productListElement?.getElementsByTagName("li");
-    products = liElementsToProducts(liElements);
+    const products = liElementsToProducts(liElements);
 
     store.setProducts(products);
 
@@ -85,14 +87,7 @@ export async function handleViewProductMetrics(
     const result = await fetchProducts(keyword, {
       signal,
       onAttempt: (n) =>
-        store.getState().forEach((p) =>
-          update({
-            ...p,
-            status: "LOADING",
-            retryAttempt: n,
-            data: undefined,
-          }),
-        ),
+        store.getState().forEach((p) => update(loadingState(p, n))),
     });
 
     products.forEach((product) => {
@@ -126,22 +121,11 @@ export async function handleViewProductMetrics(
             return;
           }
 
-          update({
-            ...product,
-            status: "LOADING",
-            retryAttempt: undefined,
-            data: undefined,
-          });
+          update(loadingState(product));
 
           const response = await fetchSingleProduct(key, {
             signal,
-            onAttempt: (n) =>
-              update({
-                ...product,
-                status: "LOADING",
-                retryAttempt: n,
-                data: undefined,
-              }),
+            onAttempt: (n) => update(loadingState(product, n)),
           });
 
           update(completeState(product, response));
@@ -219,22 +203,11 @@ export function createRetryHandler(
     };
 
     try {
-      update({
-        ...product,
-        status: "LOADING",
-        retryAttempt: undefined,
-        data: undefined,
-      });
+      update(loadingState(product));
 
       const retryResponse = await fetchSingleProduct(key, {
         signal: run.signal,
-        onAttempt: (n) =>
-          update({
-            ...product,
-            status: "LOADING",
-            retryAttempt: n,
-            data: undefined,
-          }),
+        onAttempt: (n) => update(loadingState(product, n)),
       });
 
       update(completeState(product, retryResponse));
@@ -242,18 +215,12 @@ export function createRetryHandler(
       if (!runs.isCurrent(run.generation)) return;
 
       const failure = toCardFailure(error);
-      if (failure === "LOGIN") {
-        showLoginToast();
-        update({ ...product, status: "FAIL", retryAttempt: undefined });
-        return;
-      }
-
-      if (failure === "EMPTY") {
-        update({ ...product, status: "EMPTY", retryAttempt: undefined });
-        return;
-      }
-
-      update({ ...product, status: "FAIL", retryAttempt: undefined });
+      if (failure === "LOGIN") showLoginToast();
+      update({
+        ...product,
+        status: failure === "EMPTY" ? "EMPTY" : "FAIL",
+        retryAttempt: undefined,
+      });
       if (failure === "FAIL_TOAST") {
         await renderErrorToast(ctx, error?.message ?? error?.error, error?.code);
       }

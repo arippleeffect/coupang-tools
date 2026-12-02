@@ -22,9 +22,7 @@ export type WingQueueHostPort = {
   };
 };
 
-/**
- * 포트 하나를 큐의 owner 하나로 잇는다. 큐 내부 entryId 는 밖으로 내보내지 않고 clientReqId 만 쓴다.
- */
+/** 포트 하나를 큐의 owner 하나로 잇는다. 요청은 clientReqId 로만 구분한다. */
 export function bindWingQueuePort(
   queue: WingQueue,
   port: WingQueueHostPort,
@@ -100,7 +98,7 @@ export function bindWingQueuePort(
   port.onDisconnect.addListener(handleDisconnect);
 }
 
-export type WingQueueHostDeps = {
+type WingQueueHostDeps = {
   queue: WingQueue;
   /** SW 가 시작될 때 만든 값. content 는 PONG 의 이 값이 바뀌면 SW 재시작으로 본다. */
   workerEpoch: string;

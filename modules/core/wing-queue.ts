@@ -17,14 +17,14 @@ import {
 } from "./wing-queue-types";
 
 /** 쿠팡윙 요청 한 번. 큐가 넘긴 signal 이 abort 되면 네트워크 작업을 끊어야 한다. */
-export type WingExecutor = (key: string, signal: AbortSignal) => Promise<WingOutcome>;
+type WingExecutor = (key: string, signal: AbortSignal) => Promise<WingOutcome>;
 
 export type WingQueueListener = {
   onAttempt?(n: number): void;
   onSettle(result: QueueResult): void;
 };
 
-export type WingQueueDeps = {
+type WingQueueDeps = {
   execute: WingExecutor;
   now: () => number;
   setTimer: (fn: () => void, ms: number) => unknown;
@@ -54,7 +54,6 @@ type Waiter = {
 };
 
 type Entry = {
-  entryId: number;
   key: string;
   phase: "QUEUED" | "IN_FLIGHT";
   attempt: number;
@@ -94,7 +93,6 @@ export function createWingQueue({ execute, now, setTimer, clearTimer }: WingQueu
   let timer: unknown = null;
   let activeRunId = 0;
   let runSeq = 0;
-  let entrySeq = 0;
 
   let pausedUntil = 0;
   let pauseEndPending = false;
@@ -325,7 +323,6 @@ export function createWingQueue({ execute, now, setTimer, clearTimer }: WingQueu
       let entry = findEntry(key);
       if (!entry) {
         entry = {
-          entryId: ++entrySeq,
           key,
           phase: "QUEUED",
           attempt: 0,

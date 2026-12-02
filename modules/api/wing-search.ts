@@ -11,7 +11,7 @@ const SEARCH_URL =
   "https://wing.coupang.com/tenants/seller-web/pre-matching/search";
 const WING_ORIGIN = "https://wing.coupang.com";
 
-export type WingSearchDeps = {
+type WingSearchDeps = {
   fetch: typeof fetch;
   getCookie: (name: string) => Promise<string | undefined | null>;
   setTimer: (fn: () => void, ms: number) => unknown;
@@ -61,10 +61,9 @@ export async function executeWingSearch(
       token = await deps.getCookie(COUPANG_COOKIE_KEY.XSRF_TOKEN);
       sessionId = await deps.getCookie("sxSessionId");
     } catch (err) {
-      const message = errorMessage(err);
       return {
         kind: "error",
-        failure: wingFailure("PRE_MATCHING_SEARCH_FAILED", message),
+        failure: wingFailure("PRE_MATCHING_SEARCH_FAILED", errorMessage(err)),
       };
     }
     if (!token || !sessionId) {

@@ -1,6 +1,6 @@
 import type { WingQueueStatus } from "@/modules/core/wing-queue-types";
 
-export type QueueStatusBoxProps = WingQueueStatus & {
+type QueueStatusBoxProps = WingQueueStatus & {
   now: number;
   onStop: () => void;
 };

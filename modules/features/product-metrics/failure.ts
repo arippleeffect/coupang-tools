@@ -7,7 +7,7 @@ import { isLoginRequiredError } from "@/modules/features/login/login-handler";
  * - FAIL_SILENT: 중지·연결 끊김 — 토스트 없이 재시도 버튼만
  * - FAIL_TOAST: 그 밖 — 재시도 버튼 경로에서는 토스트도 띄운다
  */
-export type CardFailure = "LOGIN" | "EMPTY" | "FAIL_SILENT" | "FAIL_TOAST";
+type CardFailure = "LOGIN" | "EMPTY" | "FAIL_SILENT" | "FAIL_TOAST";
 
 export function toCardFailure(err: any): CardFailure {
   const code = err?.code;

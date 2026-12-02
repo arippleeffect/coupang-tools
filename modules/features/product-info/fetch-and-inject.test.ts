@@ -80,6 +80,13 @@ function abortCallCount(signal: AbortSignal) {
   return seen;
 }
 
+async function startOnProductA() {
+  vi.useFakeTimers();
+  history.replaceState({}, "", "/vp/products/1?itemId=A");
+  setupLazyProductInfo();
+  await vi.advanceTimersByTimeAsync(0);
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(injectFailProductInfo).mockReset();
@@ -384,13 +391,6 @@ describe("빠른 연속 이동 A→B→C 에서 늦게 끝난 이전 이동", ()
     return { promise, resolve };
   }
 
-  async function startOnProductA() {
-    vi.useFakeTimers();
-    history.replaceState({}, "", "/vp/products/1?itemId=A");
-    setupLazyProductInfo();
-    await vi.advanceTimersByTimeAsync(0);
-  }
-
   const byDomChange = async (path: string) => {
     history.pushState({}, "", path);
     document.querySelector(".prod-atf-contents")!.append(document.createElement("div"));
@@ -430,13 +430,6 @@ describe("빠른 연속 이동 A→B→C 에서 늦게 끝난 이전 이동", ()
 });
 
 describe("새 상품 요청 준비 중에 이동 알림이 와도 새 상품을 요청", () => {
-  async function startOnProductA() {
-    vi.useFakeTimers();
-    history.replaceState({}, "", "/vp/products/1?itemId=A");
-    setupLazyProductInfo();
-    await vi.advanceTimersByTimeAsync(0);
-  }
-
   it("상세 영역 변경 뒤 새 상품 id 를 기다리는 동안 알림이 오면 새 상품을 요청한다", async () => {
     await startOnProductA();
     history.pushState({}, "", "/vp/products/2");
