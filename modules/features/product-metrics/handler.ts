@@ -11,23 +11,55 @@ import {
   getSearchKeywordFromUrl,
 } from "./parser";
 import { renderProductBox, initMetricsStyle } from "./renderer";
-import {
-  isLoginRequiredError,
-  showLoginToast,
-} from "@/modules/features/login/login-handler";
-import { retryOnRateLimit } from "@/modules/core/rate-limit-retry";
+import { showLoginToast } from "@/modules/features/login/login-handler";
+import { toCardFailure } from "./failure";
+import type { ListRunController } from "./list-run";
+import type { CoupangProduct, ProductState } from "@/types";
+
+type RenderErrorToast = (ctx: any, message: string, code?: string) => Promise<void>;
+
+/** 카드 요청 키. 빈 문자열 itemId 도 건너뛰고 productId 로 요청한다. */
+function productKey(p: ProductState): string | undefined {
+  return p.itemId || p.productId || undefined;
+}
+
+function loadingState(product: ProductState, retryAttempt?: number): ProductState {
+  return { ...product, status: "LOADING", retryAttempt, data: undefined };
+}
+
+function completeState(product: ProductState, matched: CoupangProduct): ProductState {
+  return {
+    ...product,
+    status: "COMPLETE",
+    retryAttempt: undefined,
+    data: {
+      brandName: matched.brandName,
+      pv: matched.pvLast28Day,
+      sales: matched.salesLast28d,
+      totalSales: calculateTotalSales(matched.salesLast28d, product.listCardPrice),
+      rate: calculateRate(matched.pvLast28Day, matched.salesLast28d),
+    },
+  };
+}
 
 /**
  * 상품 지표 보기 핸들러
  * @param store - 상품 스토어
  * @param renderErrorToast - 에러 토스트 렌더링 함수
  * @param ctx - 컨텍스트
+ * @param runs - 지표보기 실행 단위(다시 누르면 이전 실행의 남은 요청을 취소한다)
  */
 export async function handleViewProductMetrics(
   store: ProductStore,
-  renderErrorToast: (ctx: any, message: string, code?: string) => Promise<void>,
+  renderErrorToast: RenderErrorToast,
   ctx: any,
+  runs: ListRunController,
 ) {
+  // 이전 실행의 취소는 새 목록 요청을 큐에 붙인 뒤로 미룬다 — 대기 중인 같은 키워드 항목을 이어받는다.
+  const { generation, signal, abortPrevious } = runs.startDeferred();
+  const update = (product: ProductState) => {
+    if (runs.isCurrent(generation)) store.updateProduct(product);
+  };
   try {
     initMetricsStyle();
 
@@ -40,7 +72,7 @@ export async function handleViewProductMetrics(
     products.forEach((product) => {
       renderProductBox(
         product,
-        createRetryHandler(store, renderErrorToast, ctx),
+        createRetryHandler(store, renderErrorToast, ctx, runs),
       );
     });
 
@@ -52,19 +84,14 @@ export async function handleViewProductMetrics(
       };
     }
 
-    // 리스트 배치 검색(pre-matching/search)이 429 면 helper 가 10초 간격 최대 10회
-    // 재시도한다. 재시도 대기 중에는 로딩 카드에 "재시도 중 (n/10)" 를 표시한다.
-    const result = await retryOnRateLimit(() => fetchProducts(keyword), {
+    // 요청 과다 대기·재시도는 큐가 한다. 대기 중에는 로딩 카드에 "재시도 중 (n/10)" 를 표시한다.
+    const request = fetchProducts(keyword, {
+      signal,
       onAttempt: (n) =>
-        store.getState().forEach((p) =>
-          store.updateProduct({
-            ...p,
-            status: "LOADING",
-            retryAttempt: n,
-            data: undefined,
-          }),
-        ),
+        store.getState().forEach((p) => update(loadingState(p, n))),
     });
+    abortPrevious();
+    const result = await request;
 
     products.forEach((product) => {
       const matched = result.find(
@@ -74,167 +101,132 @@ export async function handleViewProductMetrics(
       );
 
       if (!matched) {
-        store.updateProduct({ ...product, status: "FAIL", retryAttempt: undefined });
+        update({ ...product, status: "FAIL", retryAttempt: undefined });
         return;
       }
 
-      store.updateProduct({
-        ...product,
-        status: "COMPLETE",
-        retryAttempt: undefined,
-        data: {
-          brandName: matched.brandName,
-          pv: matched.pvLast28Day,
-          sales: matched.salesLast28d,
-          totalSales: calculateTotalSales(
-            matched.salesLast28d,
-            product.listCardPrice,
-          ),
-          rate: calculateRate(matched.pvLast28Day, matched.salesLast28d),
-        },
-      });
+      update(completeState(product, matched));
     });
+
+    if (!runs.isCurrent(generation)) return;
 
     const noDataStates = store
       .getState()
       .filter((item) => item.status === "FAIL" || item.status === undefined);
 
-    noDataStates.forEach(async (product) => {
-      store.updateProduct({
-        ...product,
-        status: "LOADING",
-        retryAttempt: undefined,
-        data: undefined,
-      });
+    // 큐가 하나씩 보내므로 실제 네트워크 동시성은 늘지 않는다.
+    await Promise.allSettled(
+      noDataStates.map(async (product) => {
+        try {
+          const key = productKey(product);
+          if (!key) {
+            update({ ...product, status: "FAIL", retryAttempt: undefined });
+            return;
+          }
 
-      try {
-        const response = await retryOnRateLimit(
-          () => fetchSingleProduct(product.itemId!),
-          {
-            onAttempt: (n) =>
-              store.updateProduct({
-                ...product,
-                status: "LOADING",
-                retryAttempt: n,
-                data: undefined,
-              }),
-          },
-        );
+          update(loadingState(product));
 
-        store.updateProduct({
-          ...product,
-          status: "COMPLETE",
-          retryAttempt: undefined,
-          data: {
-            brandName: response.brandName,
-            pv: response.pvLast28Day,
-            sales: response.salesLast28d,
-            totalSales: calculateTotalSales(
-              response.salesLast28d,
-              product.listCardPrice,
-            ),
-            rate: calculateRate(response.pvLast28Day, response.salesLast28d),
-          },
-        });
-      } catch (err: any) {
-        if (isLoginRequiredError(err)) {
-          showLoginToast();
-          store.updateProduct({ ...product, status: "FAIL", retryAttempt: undefined });
-          return;
+          const response = await fetchSingleProduct(key, {
+            signal,
+            onAttempt: (n) => update(loadingState(product, n)),
+          });
+
+          update(completeState(product, response));
+        } catch (err: any) {
+          // 개별 요청은 카드 N 개 토스트를 막기 위해 토스트 없이 카드만 바꾼다.
+          const failure = toCardFailure(err);
+          if (failure === "LOGIN" && runs.isCurrent(generation)) showLoginToast();
+          update({
+            ...product,
+            status: failure === "EMPTY" ? "EMPTY" : "FAIL",
+            retryAttempt: undefined,
+          });
         }
-
-        if (err.code === "EMPTY") {
-          store.updateProduct({ ...product, status: "EMPTY", retryAttempt: undefined });
-        } else {
-          store.updateProduct({ ...product, status: "FAIL", retryAttempt: undefined });
-        }
-      }
-    });
+      }),
+    );
   } catch (error: any) {
+    abortPrevious();
+    if (!runs.isCurrent(generation)) return;
     console.error("[handleViewProductMetrics] Caught error:", error);
-    document.querySelectorAll(".ct-metrics").forEach((el) => el.remove());
 
-    if (isLoginRequiredError(error)) {
-      showLoginToast();
+    const failure = toCardFailure(error);
+    if (failure === "LOGIN" || error?.code === "NO_KEYWORD") {
+      document.querySelectorAll(".ct-metrics").forEach((el) => el.remove());
+      store.reset();
+      if (failure === "LOGIN") {
+        showLoginToast();
+      } else {
+        await renderErrorToast(ctx, error.message ?? error.error, error.code);
+      }
       return;
     }
 
-    await renderErrorToast(ctx, error.message ?? error.error, error.code);
+    // 어느 분기든 카드를 LOADING 으로 남기지 않는다. 목록을 못 읽어 이번 실행 카드가
+    // 없으면, 스토어에 남은 이전 실행(취소됨·늦은 정산은 무시됨) 카드도 여기서 끝낸다.
+    store
+      .getState()
+      .filter((product) => product.status === "LOADING")
+      .forEach((product) =>
+        store.updateProduct({ ...product, status: "FAIL", retryAttempt: undefined }),
+      );
+    if (failure === "FAIL_SILENT") return;
+
+    await renderErrorToast(ctx, error?.message ?? error?.error, error?.code);
   }
 }
 
 /**
- * 재시도 핸들러 생성
+ * 카드 재시도 핸들러 생성. 클릭 시점의 현재 실행 signal 로 요청한다.
  * @param store - 상품 스토어
  * @param renderErrorToast - 에러 토스트 렌더링 함수
  * @param ctx - 컨텍스트
+ * @param runs - 지표보기 실행 단위
  * @returns 재시도 이벤트 핸들러
  */
-function createRetryHandler(
+export function createRetryHandler(
   store: ProductStore,
-  renderErrorToast: (ctx: any, message: string, code?: string) => Promise<void>,
+  renderErrorToast: RenderErrorToast,
   ctx: any,
+  runs: ListRunController,
 ) {
   return async (event: React.MouseEvent<HTMLButtonElement, MouseEvent>) => {
     const dataId = event.currentTarget.getAttribute("data-dataid");
     if (!dataId) return;
 
+    const run = runs.current();
+    if (!run) return;
+
     const product = store.findProduct(dataId);
     if (!product) return;
 
+    const key = productKey(product);
+    if (!key) return;
+
+    const update = (next: ProductState) => {
+      if (runs.isCurrent(run.generation)) store.updateProduct(next);
+    };
+
     try {
-      store.updateProduct({
-        ...product,
-        status: "LOADING",
-        retryAttempt: undefined,
-        data: undefined,
+      update(loadingState(product));
+
+      const retryResponse = await fetchSingleProduct(key, {
+        signal: run.signal,
+        onAttempt: (n) => update(loadingState(product, n)),
       });
 
-      const retryResponse = await retryOnRateLimit(
-        () => fetchSingleProduct(product.itemId!),
-        {
-          onAttempt: (n) =>
-            store.updateProduct({
-              ...product,
-              status: "LOADING",
-              retryAttempt: n,
-              data: undefined,
-            }),
-        },
-      );
-
-      store.updateProduct({
-        ...product,
-        status: "COMPLETE",
-        retryAttempt: undefined,
-        data: {
-          brandName: retryResponse.brandName,
-          pv: retryResponse.pvLast28Day,
-          sales: retryResponse.salesLast28d,
-          totalSales: calculateTotalSales(
-            retryResponse.salesLast28d,
-            product.listCardPrice,
-          ),
-          rate: calculateRate(
-            retryResponse.pvLast28Day,
-            retryResponse.salesLast28d,
-          ),
-        },
-      });
+      update(completeState(product, retryResponse));
     } catch (error: any) {
-      if (isLoginRequiredError(error)) {
-        showLoginToast();
-        store.updateProduct({ ...product, status: "FAIL", retryAttempt: undefined });
-        return;
-      }
+      if (!runs.isCurrent(run.generation)) return;
 
-      if (error.code === "EMPTY") {
-        store.updateProduct({ ...product, status: "EMPTY", retryAttempt: undefined });
-      } else {
-        store.updateProduct({ ...product, status: "FAIL", retryAttempt: undefined });
-        if (!isLoginRequiredError(error)) {
-          await renderErrorToast(ctx, error.message ?? error.error, error.code);
-        }
+      const failure = toCardFailure(error);
+      if (failure === "LOGIN") showLoginToast();
+      update({
+        ...product,
+        status: failure === "EMPTY" ? "EMPTY" : "FAIL",
+        retryAttempt: undefined,
+      });
+      if (failure === "FAIL_TOAST") {
+        await renderErrorToast(ctx, error?.message ?? error?.error, error?.code);
       }
     }
   };

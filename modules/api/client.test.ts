@@ -1,37 +1,94 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fetchSingleProduct, fetchProducts } from "./client";
+import { wingQueueClient } from "@/modules/api/wing-queue-client";
 
-// background→content 메시지 경계에서 에러 code(특히 RATE_LIMITED)가 보존돼
-// 그대로 throw 되는지 잠근다. retryOnRateLimit 은 이 throw 된 객체의 code 로
-// 429 재시도 여부를 판정하므로, code 보존은 재시도 동작의 전제 계약이다.
-function stubSendMessage(resp: unknown) {
-  (globalThis as any).browser = {
-    runtime: { sendMessage: vi.fn().mockResolvedValue(resp) },
-  };
+// 큐 클라이언트는 background 포트 경계(비관리 의존성)라 대역으로 둔다.
+// 실패 객체의 code 가 그대로 throw 돼야 호출처의 카드·배너 판정이 동작한다.
+vi.mock("@/modules/api/wing-queue-client", () => ({
+  wingQueueClient: { request: vi.fn() },
+}));
+
+const request = vi.mocked(wingQueueClient.request);
+
+function product(itemId: number, productId: number) {
+  return { itemId, productId, brandName: "브랜드", pvLast28Day: 10, salesLast28d: 2 };
 }
 
-describe("client 에러 전파", () => {
-  it("응답이 ok=false(RATE_LIMITED)면 fetchSingleProduct 는 code 를 보존해 throw 한다", async () => {
-    stubSendMessage({ ok: false, code: "RATE_LIMITED", message: "요청 과다" });
+function okResult(result: unknown[]) {
+  return { ok: true as const, data: { result } as any };
+}
 
-    await expect(fetchSingleProduct("123")).rejects.toMatchObject({
-      code: "RATE_LIMITED",
-    });
+beforeEach(() => {
+  request.mockReset();
+});
+
+describe("큐 실패 결과 전파", () => {
+  it.each(["RATE_LIMITED", "CANCELLED", "QUEUE_DISCONNECTED"] as const)(
+    "단일 상품 조회가 %s 로 끝나면 그 code 를 그대로 던진다",
+    async (code) => {
+      request.mockResolvedValue({ ok: false, code, message: "m", error: "m" });
+
+      const result = fetchSingleProduct("123");
+
+      await expect(result).rejects.toMatchObject({ code });
+    },
+  );
+
+  it.each(["RATE_LIMITED", "CANCELLED", "QUEUE_DISCONNECTED"] as const)(
+    "키워드 목록 조회가 %s 로 끝나면 그 code 를 그대로 던진다",
+    async (code) => {
+      request.mockResolvedValue({ ok: false, code, message: "m", error: "m" });
+
+      const result = fetchProducts("키워드");
+
+      await expect(result).rejects.toMatchObject({ code });
+    },
+  );
+});
+
+describe("단일 상품 매칭", () => {
+  it("결과에 같은 itemId 가 없고 productId 도 없으면 EMPTY 를 던진다", async () => {
+    request.mockResolvedValue(okResult([product(999, 888)]));
+
+    const result = fetchSingleProduct("123");
+
+    await expect(result).rejects.toMatchObject({ code: "EMPTY" });
   });
 
-  it("응답이 ok=false(RATE_LIMITED)면 fetchProducts 도 code 를 보존해 throw 한다", async () => {
-    stubSendMessage({ ok: false, code: "RATE_LIMITED", message: "요청 과다" });
+  it("결과에 같은 itemId 가 있으면 그 상품을 돌려준다", async () => {
+    request.mockResolvedValue(okResult([product(1, 50), product(123, 51)]));
 
-    await expect(fetchProducts("키워드")).rejects.toMatchObject({
-      code: "RATE_LIMITED",
-    });
+    const result = await fetchSingleProduct("123");
+
+    expect(result).toMatchObject({ itemId: 123, productId: 51 });
   });
 
-  it("매칭 상품이 없으면 EMPTY 를 throw 한다(RATE_LIMITED 아님 → 재시도 대상 아님)", async () => {
-    stubSendMessage({ ok: true, data: { result: [] } });
+  it("itemId 가 없어도 같은 productId 가 있으면 그 상품을 돌려준다", async () => {
+    request.mockResolvedValue(okResult([product(1, 777)]));
 
-    await expect(fetchSingleProduct("123")).rejects.toMatchObject({
-      code: "EMPTY",
-    });
+    const result = await fetchSingleProduct("777");
+
+    expect(result).toMatchObject({ productId: 777 });
+  });
+});
+
+describe("요청 옵션 전달", () => {
+  it("단일 상품 조회는 onAttempt·signal 을 큐 요청에 그대로 넘긴다", async () => {
+    request.mockResolvedValue(okResult([product(123, 1)]));
+    const opts = { onAttempt: () => {}, signal: new AbortController().signal };
+
+    await fetchSingleProduct("123", opts);
+
+    expect(request).toHaveBeenCalledWith("123", opts);
+  });
+
+  it("키워드 목록 조회는 onAttempt·signal 을 큐 요청에 그대로 넘기고 결과 목록을 돌려준다", async () => {
+    request.mockResolvedValue(okResult([product(1, 2)]));
+    const opts = { onAttempt: () => {}, signal: new AbortController().signal };
+
+    const result = await fetchProducts("키워드", opts);
+
+    expect(request).toHaveBeenCalledWith("키워드", opts);
+    expect(result).toHaveLength(1);
   });
 });

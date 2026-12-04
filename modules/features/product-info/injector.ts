@@ -1,7 +1,7 @@
 import { SELECTORS } from "@/modules/constants/selectors";
 import type { PriceValidationResult } from "@/types";
 import { escapeHtml } from "./toast-error";
-import { RATE_LIMIT_MAX_RETRIES } from "@/modules/core/rate-limit-retry";
+import { RATE_LIMIT_MAX_RETRIES } from "@/modules/core/wing-queue-config";
 import "@/modules/ui/product-info.css";
 
 /**

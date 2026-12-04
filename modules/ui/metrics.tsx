@@ -1,5 +1,5 @@
 import { ProductState } from "@/types";
-import { RATE_LIMIT_MAX_RETRIES } from "@/modules/core/rate-limit-retry";
+import { RATE_LIMIT_MAX_RETRIES } from "@/modules/core/wing-queue-config";
 import "./metrics.css"; // 스타일 직접 불러오기
 
 export function formatCurrencyKRW(value?: number): string {

@@ -1,58 +1,39 @@
-import { MESSAGE_TYPE, type CoupangProduct } from "@/types";
-
-export interface ApiResponse<T = any> {
-  ok: boolean;
-  error?: string;
-  data?: T;
-}
+import type { CoupangProduct } from "@/types";
+import {
+  wingQueueClient,
+  type WingRequestOptions,
+} from "@/modules/api/wing-queue-client";
 
 /**
- * 백그라운드로 메시지 전송
- * @param message - 전송할 메시지
- * @returns API 응답
- */
-async function sendMessage<T = any>(message: any): Promise<ApiResponse<T>> {
-  return browser.runtime.sendMessage(message);
-}
-
-/**
- * 키워드로 상품 목록 조회
+ * 키워드로 상품 목록 조회(쿠팡윙 요청 큐 경유). 실패(ok:false)면 그 실패 객체를 throw 한다.
  * @param keyword - 검색 키워드
+ * @param opts - 재시도 회차 알림·취소 signal
  * @returns 상품 목록
  */
 export async function fetchProducts(
-  keyword: string
+  keyword: string,
+  opts?: WingRequestOptions,
 ): Promise<CoupangProduct[]> {
-  const response = await sendMessage({
-    type: MESSAGE_TYPE.GET_PRODUCT,
-    keyword,
-  });
+  const response = await wingQueueClient.request(keyword, opts);
 
   if (!response.ok) {
     throw response;
   }
 
-  return (response.data?.result as CoupangProduct[]) || [];
+  return (response.data?.result as unknown as CoupangProduct[]) || [];
 }
 
 /**
  * 단일 상품 정보 조회
  * @param itemId - 옵션 ID
+ * @param opts - 재시도 회차 알림·취소 signal
  * @returns 상품 정보
  */
 export async function fetchSingleProduct(
-  itemId: string
+  itemId: string,
+  opts?: WingRequestOptions,
 ): Promise<CoupangProduct> {
-  const response = await sendMessage({
-    type: MESSAGE_TYPE.GET_PRODUCT,
-    keyword: itemId,
-  });
-
-  if (!response.ok) {
-    throw response;
-  }
-
-  const result = (response.data?.result as CoupangProduct[]) || [];
+  const result = await fetchProducts(itemId, opts);
   const matched =
     result.find((r) => String(r.itemId) === itemId) ||
     result.find((r) => String(r.productId) === itemId);
