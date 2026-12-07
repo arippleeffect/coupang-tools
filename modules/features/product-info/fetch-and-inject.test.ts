@@ -15,6 +15,7 @@ import {
 import { fetchSingleProduct } from "@/modules/api/client";
 import { validateLicenseOnAction } from "@/modules/core/license-validator";
 import { showErrorToast } from "./toast-error";
+import { WING_MESSAGES } from "@/modules/core/wing-queue-types";
 
 // 큐 요청·라이선스 확인(background 경계)과 배너 주입·오류 토스트·페이지 옵션가 소스만 대역으로 둔다.
 vi.mock("@/modules/api/client", async (importOriginal) => ({
@@ -211,6 +212,21 @@ describe("상세 요청 실패 표시", () => {
 
     expect(injectFailProductInfo).toHaveBeenCalledWith("A");
     expect(errorToast).toHaveBeenCalledTimes(1);
+  });
+
+  it("상품 검색이 제한된 계정이면 로그인 안내 대신 실패 배너와 제한 안내 토스트를 띄운다", async () => {
+    void fetchAndInjectProductInfo("A");
+
+    pending[0].reject({
+      ok: false,
+      code: "SEARCH_RESTRICTED",
+      message: WING_MESSAGES.SEARCH_RESTRICTED,
+    });
+    await flush();
+
+    expect(injectLoginRequiredProductInfo).not.toHaveBeenCalled();
+    expect(injectFailProductInfo).toHaveBeenCalledWith("A");
+    expect(errorToast).toHaveBeenCalledWith(WING_MESSAGES.SEARCH_RESTRICTED, "지표를 볼 수 없는 계정");
   });
 
   it("쿠팡윙 로그인이 없으면 로그인 필요 배너를 보여 준다", async () => {

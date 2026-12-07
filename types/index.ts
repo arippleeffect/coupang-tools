@@ -7,6 +7,8 @@ export enum MESSAGE_TYPE {
   LICENSE_DEACTIVATE = "LICENSE_DEACTIVATE",
   LICENSE_VALIDATE = "LICENSE_VALIDATE",
   LICENSE_INVALID = "LICENSE_INVALID",
+  /** 쿠팡윙 계정이 카탈로그 매칭(상품 검색) 제한 상태라 지표보기를 시작하지 않는다. */
+  SEARCH_RESTRICTED = "SEARCH_RESTRICTED",
 }
 
 export type PreMatchingSearchResponse = {

@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { executeWingSearch } from "./wing-search";
 
 const SEARCH_URL =
-  "https://wing.coupang.com/tenants/seller-web/pre-matching/search";
+  "https://wing.coupang.com/tenants/seller-web/pre-matching/search-product-items-v2";
 const OK_DATA = { result: [{ productId: 1 }] } as any;
 
 type Cookies = Record<string, string | undefined>;
@@ -210,6 +210,12 @@ describe("AC2 응답 판정", () => {
       data: OK_DATA,
     });
   });
+
+  it("결과가 data 로 한 번 감싸여 와도 안의 검색 결과를 돌려준다", async () => {
+    const outcome = await run(() => jsonRes({ success: true, data: OK_DATA }));
+
+    expect(outcome).toEqual({ kind: "ok", data: OK_DATA });
+  });
 });
 
 describe("AC3 20초 실행 마감", () => {
@@ -343,7 +349,7 @@ describe("AC2 보강 — 조기 판정 뒤 남은 본문 정리", () => {
 });
 
 describe("AC4 요청 모양", () => {
-  it("URL·method·헤더·credentials·body 가 기존 요청과 같다", async () => {
+  it("쿠팡윙 화면과 같은 v2 상품 검색 요청(URL·method·헤더·credentials·body)을 보낸다", async () => {
     const { deps, requests } = makeDeps({
       cookies: { "XSRF-TOKEN": "a%2Fb%3D", sxSessionId: "sess" },
       fetch: async () => jsonRes(OK_DATA),
@@ -360,9 +366,7 @@ describe("AC4 요청 모양", () => {
       },
       credentials: "include",
     });
-    expect(requests[0].init.body).toBe(
-      '{"keyword":"키워드","excludedProductIds":[],"searchPage":0,"searchOrder":"DEFAULT","sortType":"DEFAULT"}',
-    );
+    expect(requests[0].init.body).toBe('{"keyword":"키워드","searchPage":0}');
   });
 });
 

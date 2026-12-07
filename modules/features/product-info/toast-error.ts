@@ -1,6 +1,6 @@
 let toastTimeout: NodeJS.Timeout | null = null;
 
-export function showErrorToast(message: string) {
+export function showErrorToast(message: string, title = "요청 실패") {
   hideErrorToast();
 
   const toast = document.createElement("div");
@@ -24,7 +24,7 @@ export function showErrorToast(message: string) {
   `;
 
   toast.innerHTML = `
-    <div style="font-weight: 700; font-size: 15px; margin-bottom: 8px;">요청 실패</div>
+    <div style="font-weight: 700; font-size: 15px; margin-bottom: 8px;">${escapeHtml(title)}</div>
     <div style="opacity: 0.95;">${escapeHtml(message)}</div>
   `;
 

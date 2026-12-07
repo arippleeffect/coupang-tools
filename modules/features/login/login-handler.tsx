@@ -46,6 +46,9 @@ export function isLoginRequiredError(error: any): boolean {
   const errorMessage = error.message || error.error || "";
   const errorCode = error.code || "";
 
+  // 제한 안내 문구에도 「로그인」(다른 계정으로 로그인) 이 들어 있어, 문구 판정보다 먼저 거른다.
+  if (errorCode === "SEARCH_RESTRICTED") return false;
+
   const result =
     errorCode === "NO_XSRF_TOKEN" ||
     errorMessage.includes("쿠팡윙로그인") ||

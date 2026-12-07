@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { SEARCH_RESTRICTED_TITLE } from "@/modules/core/wing-queue-types";
 
 type Props = {
   message?: string;
@@ -120,7 +121,11 @@ export function ErrorToast({ message, code }: Props) {
         }}
       >
         <div style={{ fontWeight: 700, fontSize: "15px", marginBottom: "8px" }}>
-          {isNoProductList ? "지원하지 않는 페이지" : "요청 실패"}
+          {isNoProductList
+            ? "지원하지 않는 페이지"
+            : code === "SEARCH_RESTRICTED"
+              ? SEARCH_RESTRICTED_TITLE
+              : "요청 실패"}
         </div>
         {isNoProductList ? (
           <>

@@ -163,6 +163,21 @@ describe("목록 페이지 content 배선", () => {
     );
   });
 
+  it("카탈로그 매칭 제한 알림을 받으면 제한 안내 토스트만 띄우고 지표보기는 시작하지 않는다", async () => {
+    const { deps } = setup();
+    const { onMessage } = wireMetricsContent(deps);
+
+    await onMessage({ type: MESSAGE_TYPE.SEARCH_RESTRICTED });
+
+    expect(deps.renderErrorToast).toHaveBeenCalledWith(
+      deps.ctx,
+      expect.stringContaining("상품 검색을 일시 제한"),
+      "SEARCH_RESTRICTED",
+    );
+    expect(deps.handleViewProductMetrics).not.toHaveBeenCalled();
+    expect(loginToast).not.toHaveBeenCalled();
+  });
+
   it("쿠팡윙 토큰 없이 지표보기 요청을 받으면 로그인 안내를 띄우고 지표보기를 시작하지 않는다", async () => {
     const { deps } = setup();
     const { onMessage } = wireMetricsContent(deps);
