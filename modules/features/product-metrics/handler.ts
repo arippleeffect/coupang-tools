@@ -114,6 +114,9 @@ export async function handleViewProductMetrics(
       .getState()
       .filter((item) => item.status === "FAIL" || item.status === undefined);
 
+    // 카탈로그 매칭 제한은 카드마다 같은 이유라 이번 실행에서 한 번만 알린다.
+    let restrictionNotified = false;
+
     // 큐가 하나씩 보내므로 실제 네트워크 동시성은 늘지 않는다.
     await Promise.allSettled(
       noDataStates.map(async (product) => {
@@ -141,6 +144,10 @@ export async function handleViewProductMetrics(
             status: failure === "EMPTY" ? "EMPTY" : "FAIL",
             retryAttempt: undefined,
           });
+          if (err?.code === "SEARCH_RESTRICTED" && !restrictionNotified && runs.isCurrent(generation)) {
+            restrictionNotified = true;
+            await renderErrorToast(ctx, err.message, err.code);
+          }
         }
       }),
     );

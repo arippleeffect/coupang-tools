@@ -7,7 +7,8 @@ export type WingErrorCode =
   | "PRE_MATCHING_SEARCH_FAILED"
   | "RATE_LIMITED"
   | "CANCELLED"
-  | "QUEUE_DISCONNECTED";
+  | "QUEUE_DISCONNECTED"
+  | "SEARCH_RESTRICTED";
 
 export type WingFailure = {
   ok: false;
@@ -58,7 +59,13 @@ export const WING_MESSAGES = {
   NO_PRODUCT_ID: "키워드가 없습니다.",
   NO_XSRF_TOKEN: "새 탭에서 쿠팡윙 로그인을 해주세요",
   TIMEOUT: "응답이 늦어 요청을 중단했습니다. 다시 시도해주세요.",
+  // 「로그인」 글자가 있지만 로그인 안내 판정(isLoginRequiredError)은 이 코드를 로그인 안내로 보지 않는다.
+  SEARCH_RESTRICTED:
+    "쿠팡윙에서 이 계정의 상품 검색을 일시 제한해 지표를 불러올 수 없어요. 다른 계정으로 로그인하거나 제한이 풀린 뒤 다시 시도해 주세요.",
 } as const;
+
+/** 상품 검색 제한(SEARCH_RESTRICTED) 토스트 제목. 다시 눌러도 소용없으니 「요청 실패」 대신 쓴다. */
+export const SEARCH_RESTRICTED_TITLE = "지표를 볼 수 없는 계정";
 
 export function wingFailure(
   code: WingErrorCode,

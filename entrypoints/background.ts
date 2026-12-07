@@ -16,13 +16,17 @@ import { getOrCreateDeviceId } from "@/modules/core/device-id";
 import { createWingQueue } from "@/modules/core/wing-queue";
 import { createWingQueueHost } from "@/modules/core/wing-queue-port";
 import { executeWingSearch } from "@/modules/api/wing-search";
+import { fetchSearchRestriction } from "@/modules/api/wing-restriction";
 import {
+  RESTRICTION_CHECK_TTL_MS,
   WING_BUDGET_SEND_INTERVAL_MS,
   WING_SESSION_COOLDOWN_MS,
   WING_SESSION_LIMIT,
   WING_SESSION_WINDOW_MS,
 } from "@/modules/core/wing-queue-config";
 import { createSessionBudget } from "@/modules/core/session-budget";
+import { createRestrictionGate } from "@/modules/core/restriction-gate";
+import { createGatedWingExecutor } from "@/modules/core/wing-executor";
 
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_KEY;
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
@@ -126,13 +130,21 @@ export default defineBackground(() => {
     cooldownMs: WING_SESSION_COOLDOWN_MS,
     now: Date.now,
   });
+  // 카탈로그 매칭 제한(비정상 상품 등록 감지 → 7일) 확인. 결과는 로그인 세션별로 10분 다시 쓴다.
+  const restrictionGate = createRestrictionGate({
+    check: () => fetchSearchRestriction(),
+    getSessionKey: async () =>
+      (await browser.cookies.get({ name: "sxSessionId", url: "https://wing.coupang.com" }))?.value,
+    now: Date.now,
+    ttlMs: RESTRICTION_CHECK_TTL_MS,
+  });
   const wingQueue = createWingQueue({
-    execute: async (key, signal) => {
-      sessionBudget.take();
-      const outcome = await executeWingSearch(key, signal);
-      if (outcome.kind === "blocked") sessionBudget.drain();
-      return outcome;
-    },
+    // 상세 자동 조회 · 재시도 버튼 · 목록 지표보기의 검색이 모두 여기서 제한 확인을 거친다.
+    execute: createGatedWingExecutor({
+      isRestricted: () => restrictionGate.isRestricted(),
+      budget: sessionBudget,
+      search: executeWingSearch,
+    }),
     nextSendAt: () => sessionBudget.nextAvailableAt(),
     sendIntervalMs: WING_BUDGET_SEND_INTERVAL_MS,
     now: Date.now,
@@ -240,6 +252,12 @@ export default defineBackground(() => {
           name: "sxSessionId",
           url: "https://wing.coupang.com",
         });
+
+        // 목록 카드를 그리기 전에 한 번 확인한다. 큐에 들어갈 카드별 검색은 같은 결과를 다시 쓴다.
+        if (token && sessionCookie && (await restrictionGate.isRestricted())) {
+          await browser.tabs.sendMessage(tab.id, { type: MESSAGE_TYPE.SEARCH_RESTRICTED });
+          return;
+        }
 
         const message = {
           type: MESSAGE_TYPE.VIEW_PRODUCT_METRICS,

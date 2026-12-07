@@ -20,6 +20,7 @@ import { ensureHelloStyle } from "./styles";
 import { SELECTORS } from "@/modules/constants/selectors";
 import { isLoginRequiredError } from "@/modules/features/login/login-handler";
 import { showErrorToast } from "./toast-error";
+import { SEARCH_RESTRICTED_TITLE } from "@/modules/core/wing-queue-types";
 import { validateLicenseOnAction } from "@/modules/core/license-validator";
 import { validateOptionPrices } from "@/modules/features/price-validation";
 import { getInPageOptionPrices } from "@/modules/features/option-price/in-page-source";
@@ -223,6 +224,10 @@ export async function fetchAndInjectProductInfo(pid: string) {
     setupRetryHandler(pid);
     // 중지·연결 끊김은 토스트 없이 실패 배너와 재시도 버튼만 보여 준다.
     if (e.code === "CANCELLED" || e.code === "QUEUE_DISCONNECTED") return;
+    if (e.code === "SEARCH_RESTRICTED") {
+      showErrorToast(e.message, SEARCH_RESTRICTED_TITLE);
+      return;
+    }
     showErrorToast(
       e.message || e.error || "상품 정보를 불러오는 중 오류가 발생했습니다",
     );

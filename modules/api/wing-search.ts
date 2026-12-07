@@ -7,8 +7,10 @@ import {
   type WingOutcome,
 } from "@/modules/core/wing-queue-types";
 
+// 쿠팡윙 상품 등록 화면이 쓰는 v2 상품 검색. 기존 pre-matching/search 는 쓰지 않는다(2026-12-07).
+// 요청 본문·응답 꺼내기는 쿠팡윙 화면 코드(formV2.js)의 같은 호출을 따른다.
 const SEARCH_URL =
-  "https://wing.coupang.com/tenants/seller-web/pre-matching/search";
+  "https://wing.coupang.com/tenants/seller-web/pre-matching/search-product-items-v2";
 const WING_ORIGIN = "https://wing.coupang.com";
 
 type WingSearchDeps = {
@@ -27,13 +29,19 @@ const defaultDeps = (): WingSearchDeps => ({
   clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 });
 
+/** v2 응답은 결과를 바로 주거나 `{ data: {...} }` 로 한 번 감싸 준다(쿠팡윙 화면도 둘 다 받는다). */
+const unwrapSearchResponse = (json: any): PreMatchingSearchResponse =>
+  json && typeof json === "object" && json.data && typeof json.data === "object" && "result" in json.data
+    ? json.data
+    : json;
+
 const errorMessage = (err: unknown) =>
   err && typeof err === "object" && "message" in err
     ? String((err as { message: unknown }).message)
     : String(err);
 
 /**
- * 쿠팡윙 pre-matching/search 를 정확히 1번 보내고 결과를 판정만 한다.
+ * 쿠팡윙 v2 상품 검색(search-product-items-v2)을 정확히 1번 보내고 결과를 판정만 한다.
  * 재시도·대기는 큐가 정한다. 큐 signal 과 자기 20초 마감 중 먼저 오는 쪽이 끊는다.
  */
 export async function executeWingSearch(
@@ -85,13 +93,7 @@ export async function executeWingSearch(
         },
         credentials: "include",
         signal: ac.signal,
-        body: JSON.stringify({
-          keyword: key,
-          excludedProductIds: [],
-          searchPage: 0,
-          searchOrder: "DEFAULT",
-          sortType: "DEFAULT",
-        }),
+        body: JSON.stringify({ keyword: key, searchPage: 0 }),
       });
     } catch {
       // CORS 에러 (세션 만료로 로그인 페이지 redirect 시 발생)
@@ -134,7 +136,7 @@ export async function executeWingSearch(
 
     let data: PreMatchingSearchResponse;
     try {
-      data = JSON.parse(bodyText) as PreMatchingSearchResponse;
+      data = unwrapSearchResponse(JSON.parse(bodyText));
     } catch {
       return { kind: "html" };
     }
