@@ -71,13 +71,17 @@ export function liElementsToProducts(
 }
 
 /**
- * 리스트 카드 DOM에서 화면에 보이는 메인 볼드 최종 판매가를 파싱
+ * 리스트 카드 DOM에서 화면에 보이는 최종 판매가를 파싱
  * @param li - 상품 카드 li 요소
  * @returns 최종 판매가(원) 또는 파싱 불가 시 null
  */
 export function parseListCardPrice(li: HTMLElement): number | null {
+  // 두 모양이 함께 쓰인다(2026-12 확인).
+  // - 검색 결과 카드: fw-font-bold + fw-text-[20px] 요소. 할인 전 정가는 fw-line-through 로 거른다.
+  // - 카테고리 목록 카드: Price_priceValue 요소. 할인 전 정가는 PriceInfo_basePrice del 로 따로 있다.
   const nodes = li.querySelectorAll(
-    '[class*="PriceArea_priceArea__"] [class~="fw-font-bold"][class*="fw-text-[20px]"]:not(.fw-line-through)'
+    '[class*="PriceArea_priceArea__"] [class~="fw-font-bold"][class*="fw-text-[20px]"]:not(.fw-line-through), ' +
+      '[class*="PriceArea_priceArea__"] [class*="Price_priceValue__"]'
   );
   if (nodes.length !== 1) return null;
 
