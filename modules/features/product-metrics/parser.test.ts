@@ -74,6 +74,34 @@ describe("리스트 카드 메인 볼드 최종가 파싱", () => {
     expect(parseListCardPrice(li)).toBeNull();
   });
 
+  it("신형 마크업(strong.Price_priceValue__)에서 del 정가를 무시하고 최종가를 반환한다", () => {
+    const li = makeLi(`
+      <div class="PriceArea_priceArea__NntJz">
+        <span class="PriceInfo_priceInfo__VARjb">
+          <span class="PriceInfo_discountRate__EsQ8I">75%</span>
+          <del class="PriceInfo_basePrice__8BQ32">40,000원</del>
+        </span>
+        <div class="Price_price__tegCy">
+          <strong class="Price_priceValue__A4KOr fw-mr-[5px]">9,900원</strong>
+        </div>
+      </div>
+    `);
+
+    expect(parseListCardPrice(li)).toBe(9900);
+  });
+
+  it("신형 마크업 가격범위(Price_priceValue 2개)면 null 을 반환한다", () => {
+    const li = makeLi(`
+      <div class="PriceArea_priceArea__NntJz">
+        <strong class="Price_priceValue__A4KOr">10,000원</strong>
+        <span>~</span>
+        <strong class="Price_priceValue__A4KOr">20,000원</strong>
+      </div>
+    `);
+
+    expect(parseListCardPrice(li)).toBeNull();
+  });
+
   it("PriceArea 래퍼가 없는 구조변형이면 null 을 반환한다", () => {
     const li = makeLi(`<div class="fw-text-[20px] fw-font-bold"><span>25,240원</span></div>`);
 

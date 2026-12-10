@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { executeWingSearch } from "./wing-search";
 
 const SEARCH_URL =
-  "https://wing.coupang.com/tenants/seller-web/pre-matching/search-product-items-v2";
+  "https://wing.coupang.com/tenants/seller-web/post-matching/search";
 const OK_DATA = { result: [{ productId: 1 }] } as any;
 
 type Cookies = Record<string, string | undefined>;
@@ -349,7 +349,7 @@ describe("AC2 보강 — 조기 판정 뒤 남은 본문 정리", () => {
 });
 
 describe("AC4 요청 모양", () => {
-  it("쿠팡윙 화면과 같은 v2 상품 검색 요청(URL·method·헤더·credentials·body)을 보낸다", async () => {
+  it("쿠팡윙 화면과 같은 post-matching 상품 검색 요청(URL·method·헤더·credentials·body)을 보낸다", async () => {
     const { deps, requests } = makeDeps({
       cookies: { "XSRF-TOKEN": "a%2Fb%3D", sxSessionId: "sess" },
       fetch: async () => jsonRes(OK_DATA),
@@ -366,7 +366,9 @@ describe("AC4 요청 모양", () => {
       },
       credentials: "include",
     });
-    expect(requests[0].init.body).toBe('{"keyword":"키워드","searchPage":0}');
+    expect(requests[0].init.body).toBe(
+      '{"keyword":"키워드","excludedProductIds":[],"searchPage":0,"searchOrder":"DEFAULT"}',
+    );
   });
 });
 

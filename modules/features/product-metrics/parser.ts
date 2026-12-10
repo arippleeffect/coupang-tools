@@ -76,16 +76,21 @@ export function liElementsToProducts(
  * @returns 최종 판매가(원) 또는 파싱 불가 시 null
  */
 export function parseListCardPrice(li: HTMLElement): number | null {
-  const nodes = li.querySelectorAll(
-    '[class*="PriceArea_priceArea__"] [class~="fw-font-bold"][class*="fw-text-[20px]"]:not(.fw-line-through)'
-  );
-  if (nodes.length !== 1) return null;
-
-  const cleaned = (nodes[0].textContent ?? "").replace(/[^0-9]/g, "");
-  if (!cleaned) return null;
-
-  const num = Number(cleaned);
-  return Number.isFinite(num) ? num : null;
+  // 쿠팡이 가격 마크업을 변경(2026-12): 신형은 strong.Price_priceValue__, 구형은 fw-font-bold+fw-text-[20px].
+  // 신형 → 구형 순으로 찾아 둘 다 대응한다. 최종 판매가(볼드)만 잡고 정가(del/line-through)는 제외.
+  const selectors = [
+    '[class*="PriceArea_priceArea__"] [class*="Price_priceValue__"]:not(.fw-line-through)',
+    '[class*="PriceArea_priceArea__"] [class~="fw-font-bold"][class*="fw-text-[20px]"]:not(.fw-line-through)',
+  ];
+  for (const sel of selectors) {
+    const nodes = li.querySelectorAll(sel);
+    if (nodes.length !== 1) continue;
+    const cleaned = (nodes[0].textContent ?? "").replace(/[^0-9]/g, "");
+    if (!cleaned) continue;
+    const num = Number(cleaned);
+    if (Number.isFinite(num)) return num;
+  }
+  return null;
 }
 
 /**
