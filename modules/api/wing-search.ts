@@ -7,10 +7,10 @@ import {
   type WingOutcome,
 } from "@/modules/core/wing-queue-types";
 
-// 쿠팡윙 상품 등록 화면이 쓰는 v2 상품 검색. 기존 pre-matching/search 는 쓰지 않는다(2026-12-07).
-// 요청 본문·응답 꺼내기는 쿠팡윙 화면 코드(formV2.js)의 같은 호출을 따른다.
+// 쿠팡윙 상품 검색. pre-matching/search(2026-12-02) → search-product-items-v2(2026-12-07)
+// → post-matching/search(2026-12-10) 로 바꿨다. 요청 본문·응답 꺼내기는 v2 때 형식을 그대로 쓴다.
 const SEARCH_URL =
-  "https://wing.coupang.com/tenants/seller-web/pre-matching/search-product-items-v2";
+  "https://wing.coupang.com/tenants/seller-web/post-matching/search";
 const WING_ORIGIN = "https://wing.coupang.com";
 
 type WingSearchDeps = {
@@ -41,7 +41,7 @@ const errorMessage = (err: unknown) =>
     : String(err);
 
 /**
- * 쿠팡윙 v2 상품 검색(search-product-items-v2)을 정확히 1번 보내고 결과를 판정만 한다.
+ * 쿠팡윙 상품 검색(post-matching/search)을 정확히 1번 보내고 결과를 판정만 한다.
  * 재시도·대기는 큐가 정한다. 큐 signal 과 자기 20초 마감 중 먼저 오는 쪽이 끊는다.
  */
 export async function executeWingSearch(

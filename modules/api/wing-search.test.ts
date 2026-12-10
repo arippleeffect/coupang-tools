@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { executeWingSearch } from "./wing-search";
 
 const SEARCH_URL =
-  "https://wing.coupang.com/tenants/seller-web/pre-matching/search-product-items-v2";
+  "https://wing.coupang.com/tenants/seller-web/post-matching/search";
 const OK_DATA = { result: [{ productId: 1 }] } as any;
 
 type Cookies = Record<string, string | undefined>;
