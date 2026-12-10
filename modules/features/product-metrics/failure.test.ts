@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import { toCardFailure } from "./failure";
-import { WING_MESSAGES } from "@/modules/core/wing-queue-types";
 
 describe("카드 실패 분류", () => {
   it("쿠팡윙 로그인이 없으면 로그인 안내로 분류한다", () => {
@@ -26,15 +25,6 @@ describe("카드 실패 분류", () => {
       expect(result).toBe("FAIL_SILENT");
     },
   );
-
-  it("카탈로그 매칭 제한은 로그인 안내가 아니라 토스트를 띄우는 실패로 분류한다", () => {
-    const result = toCardFailure({
-      code: "SEARCH_RESTRICTED",
-      message: WING_MESSAGES.SEARCH_RESTRICTED,
-    });
-
-    expect(result).toBe("FAIL_TOAST");
-  });
 
   it("요청 과다로 끝나면 토스트를 띄우는 실패로 분류한다", () => {
     const result = toCardFailure({

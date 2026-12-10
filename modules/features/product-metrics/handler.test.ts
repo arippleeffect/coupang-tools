@@ -222,25 +222,6 @@ describe("지표보기 개별 요청", () => {
     ]);
   });
 
-  it("카탈로그 매칭이 제한된 계정이면 카드는 실패가 되고 제한 안내 토스트가 한 번 뜬다", async () => {
-    fetchList.mockResolvedValue([]);
-    fetchSingle.mockRejectedValue({
-      ok: false,
-      code: "SEARCH_RESTRICTED",
-      message: "7일간 카탈로그 매칭이 제한되었습니다.",
-    });
-
-    await handleViewProductMetrics(store, toast, ctx, runs);
-
-    expect({ cards: statusOf(store), toasts: toast.mock.calls }).toEqual({
-      cards: [
-        ["d1", "FAIL", undefined],
-        ["d2", "FAIL", undefined],
-      ],
-      toasts: [[ctx, "7일간 카탈로그 매칭이 제한되었습니다.", "SEARCH_RESTRICTED"]],
-    });
-  });
-
   it("쿠팡윙 로그인이 없으면 그 카드는 실패가 되고 로그인 안내가 뜬다", async () => {
     parseCards.mockImplementation(() => [card("d1", "11", "1")]);
     fetchList.mockResolvedValue([]);

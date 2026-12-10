@@ -1,5 +1,4 @@
 import { MESSAGE_TYPE, type ProductState } from "@/types";
-import { WING_MESSAGES } from "@/modules/core/wing-queue-types";
 import type { ContentScriptContext } from "#imports";
 import type { ProductStore } from "@/modules/core/state";
 import type { WingQueueClient } from "@/modules/api/wing-queue-client";
@@ -65,12 +64,6 @@ export function wireMetricsContent(deps: WireMetricsContentDeps) {
       } else {
         renderErrorToast(ctx, "라이선스 활성화가 필요합니다.", "LICENSE_REQUIRED");
       }
-      return;
-    }
-
-    // 오른쪽 클릭 지표보기 전에 background 가 제한을 확인했다 — 카드를 그리지 않고 안내만 띄운다.
-    if (msg.type === MESSAGE_TYPE.SEARCH_RESTRICTED) {
-      renderErrorToast(ctx, WING_MESSAGES.SEARCH_RESTRICTED, "SEARCH_RESTRICTED");
       return;
     }
 
