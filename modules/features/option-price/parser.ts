@@ -83,13 +83,13 @@ export type RevenueDecision = {
  * - NO_DATA: 유효 옵션 없음/판매량 없음 등 데이터 부재(가격 상이로 단정 금지).
  *
  * @param options - __next_f 에서 추출한 옵션 가격 배열
- * @param sales - 판매량(salesLast28d)
+ * @param sales - 판매량(sales28d, 없으면 undefined)
  * @param apiHasPriceDifference - quantity-info API 옵션가 상이 판정
  * @returns 매출값(숨김이면 생략)과 숨김 여부, 숨김 사유
  */
 export function decideDetailRevenue(
   options: OptionPrice[],
-  sales: number,
+  sales: number | undefined,
   apiHasPriceDifference: boolean,
 ): RevenueDecision {
   const cmp = comparePrices(options);
@@ -114,13 +114,13 @@ export function decideDetailRevenue(
  *
  * @param nextfOptions - in-page __next_f 옵션 가격 배열
  * @param quantityInfoOptions - network quantity-info 옵션 가격 배열(없으면 null)
- * @param sales - 판매량(salesLast28d)
+ * @param sales - 판매량(sales28d, 없으면 undefined)
  * @returns 매출값(숨김이면 생략)과 숨김 여부
  */
 export function decideDetailRevenueWithSources(
   nextfOptions: OptionPrice[],
   quantityInfoOptions: OptionPriceInfo[] | null,
-  sales: number,
+  sales: number | undefined,
 ): RevenueDecision {
   if (typeof sales !== "number" || !Number.isFinite(sales)) {
     return { hidden: true, reason: "NO_DATA" };

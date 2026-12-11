@@ -6,7 +6,7 @@ import { ProductStore } from "@/modules/core/state";
 import { fetchProducts, fetchSingleProduct } from "@/modules/api/client";
 import { showLoginToast } from "@/modules/features/login/login-handler";
 import { SELECTORS } from "@/modules/constants/selectors";
-import type { ProductState } from "@/types";
+import type { ProductState, WingProxyItem } from "@/types";
 
 // 큐 요청(background 경계)·목록 DOM 파싱·카드 렌더·로그인 토스트만 대역으로 둔다.
 // 스토어와 실행 단위는 실제 인스턴스를 쓴다.
@@ -49,14 +49,8 @@ function card(dataId: string, itemId: string | undefined, productId: string | un
   };
 }
 
-function coupangProduct(itemId: number, productId: number) {
-  return {
-    itemId,
-    productId,
-    brandName: "브랜드",
-    pvLast28Day: 100,
-    salesLast28d: 10,
-  } as any;
+function proxyItem(iid: number, pid: number, overrides: Partial<WingProxyItem> = {}): WingProxyItem {
+  return { iid, pid, brand: "브랜드", views28d: 100, sales28d: 10, ...overrides };
 }
 
 function deferred<T>() {
@@ -208,7 +202,7 @@ describe("지표보기 개별 요청", () => {
     fetchSingle.mockImplementation(async (key) => {
       if (key === "11") throw { code: "EMPTY", message: "없음" };
       if (key === "22") throw { ok: false, code: "CANCELLED", message: "요청을 중지했습니다." };
-      if (key === "33") return coupangProduct(33, 3);
+      if (key === "33") return proxyItem(33, 3);
       throw new Error("boom");
     });
 
@@ -220,25 +214,6 @@ describe("지표보기 개별 요청", () => {
       ["d3", "COMPLETE", undefined],
       ["d4", "FAIL", undefined],
     ]);
-  });
-
-  it("카탈로그 매칭이 제한된 계정이면 카드는 실패가 되고 제한 안내 토스트가 한 번 뜬다", async () => {
-    fetchList.mockResolvedValue([]);
-    fetchSingle.mockRejectedValue({
-      ok: false,
-      code: "SEARCH_RESTRICTED",
-      message: "7일간 카탈로그 매칭이 제한되었습니다.",
-    });
-
-    await handleViewProductMetrics(store, toast, ctx, runs);
-
-    expect({ cards: statusOf(store), toasts: toast.mock.calls }).toEqual({
-      cards: [
-        ["d1", "FAIL", undefined],
-        ["d2", "FAIL", undefined],
-      ],
-      toasts: [[ctx, "7일간 카탈로그 매칭이 제한되었습니다.", "SEARCH_RESTRICTED"]],
-    });
   });
 
   it("쿠팡윙 로그인이 없으면 그 카드는 실패가 되고 로그인 안내가 뜬다", async () => {
@@ -256,6 +231,23 @@ describe("지표보기 개별 요청", () => {
     expect(loginToast).toHaveBeenCalled();
   });
 
+  it("카드 여러 개가 모두 라이선스 확인 실패로 끝나도 라이선스 안내 토스트는 이번 실행에 한 번이다", async () => {
+    parseCards.mockImplementation(() => [card("d1", "11", "1"), card("d2", "22", "2"), card("d3", "33", "3")]);
+    fetchList.mockResolvedValue([]);
+    fetchSingle.mockRejectedValue({
+      ok: false,
+      code: "LICENSE_INVALID",
+      message: "라이선스 확인이 필요합니다. 다시 인증해 주세요.",
+    });
+
+    await handleViewProductMetrics(store, toast, ctx, runs);
+
+    expect(toast.mock.calls).toEqual([
+      [ctx, "라이선스 확인이 필요합니다. 다시 인증해 주세요.", "LICENSE_INVALID"],
+    ]);
+    expect(loginToast).not.toHaveBeenCalled();
+  });
+
   it("옵션 ID 가 없거나 비어 있으면 상품 ID 로 요청하고, 둘 다 없으면 요청 없이 실패로 둔다", async () => {
     parseCards.mockImplementation(() => [
       card("d1", undefined, "P1"),
@@ -264,7 +256,7 @@ describe("지표보기 개별 요청", () => {
     ]);
     fetchList.mockResolvedValue([]);
     fetchSingle.mockImplementation(async (key) =>
-      coupangProduct(0, Number(key.slice(1))),
+      proxyItem(0, Number(key.slice(1))),
     );
 
     await handleViewProductMetrics(store, toast, ctx, runs);
@@ -295,7 +287,7 @@ describe("지표보기 개별 요청", () => {
     fetchList.mockResolvedValue([]);
     fetchSingle.mockImplementation(async (_key, opts) => {
       opts?.onAttempt?.(3);
-      return coupangProduct(11, 1);
+      return proxyItem(11, 1);
     });
 
     await handleViewProductMetrics(store, toast, ctx, runs);
@@ -306,7 +298,7 @@ describe("지표보기 개별 요청", () => {
 
 describe("지표보기를 다시 시작했을 때", () => {
   it.each([
-    ["성공", (d: ReturnType<typeof deferred<any>>) => d.resolve([coupangProduct(11, 1)])],
+    ["성공", (d: ReturnType<typeof deferred<any>>) => d.resolve([proxyItem(11, 1)])],
     ["실패", (d: ReturnType<typeof deferred<any>>) => d.reject({ ok: false, code: "RATE_LIMITED", message: "요청 과다" })],
   ])("이전 실행의 늦은 일괄 %s 는 새 실행의 카드를 바꾸지 않는다", async (_label, settle) => {
     parseCards.mockImplementation(() => [card("d1", "11", "1")]);
@@ -353,7 +345,7 @@ describe("지표보기를 다시 시작했을 때", () => {
     store.reset();
     void handleViewProductMetrics(store, toast, ctx, runs);
 
-    single.resolve(coupangProduct(11, 1));
+    single.resolve(proxyItem(11, 1));
     await firstRun;
 
     expect(statusOf(store)).toEqual([["d1", "LOADING", undefined]]);
@@ -365,7 +357,7 @@ describe("카드 재시도 버튼", () => {
     store.setProducts([card("d1", "", "P9")]);
     runs.start();
     const second = runs.start();
-    fetchSingle.mockResolvedValue(coupangProduct(0, 9));
+    fetchSingle.mockResolvedValue(proxyItem(0, 9));
     const onRetry = createRetryHandler(store, toast, ctx, runs);
 
     await onRetry(retryClick("d1"));
@@ -404,9 +396,27 @@ describe("카드 재시도 버튼", () => {
 });
 
 describe("지표보기 일괄 요청 성공·진행", () => {
+  it("조회수(views28d)가 없으면 전환율은 「-」 로 보인다", async () => {
+    parseCards.mockImplementation(() => [card("d1", "11", "1")]);
+    fetchList.mockResolvedValue([proxyItem(11, 1, { views28d: undefined })]);
+
+    await handleViewProductMetrics(store, toast, ctx, runs);
+
+    expect(store.getState()[0].data).toMatchObject({ rate: "-", sales: 10 });
+  });
+
+  it("판매량(sales28d)이 없으면 매출을 계산하지 않는다", async () => {
+    parseCards.mockImplementation(() => [card("d1", "11", "1")]);
+    fetchList.mockResolvedValue([proxyItem(11, 1, { sales28d: undefined })]);
+
+    await handleViewProductMetrics(store, toast, ctx, runs);
+
+    expect(store.getState()[0].data).toMatchObject({ totalSales: undefined, rate: "-" });
+  });
+
   it("일괄 결과가 카드와 맞으면 그 카드는 지표가 채워진 완료 상태가 되고 개별 요청은 나가지 않는다", async () => {
     parseCards.mockImplementation(() => [card("d1", "11", "1")]);
-    fetchList.mockResolvedValue([coupangProduct(11, 1)]);
+    fetchList.mockResolvedValue([proxyItem(11, 1)]);
 
     await handleViewProductMetrics(store, toast, ctx, runs);
 
@@ -472,6 +482,15 @@ describe("이전 실행의 늦은 소식", () => {
 
     expect(loginToast).not.toHaveBeenCalled();
     expect(statusOf(store)).toEqual([["d1", "LOADING", undefined]]);
+  });
+
+  it("늦은 개별 라이선스 확인 실패는 새 실행에서 라이선스 안내 토스트를 띄우지 않는다", async () => {
+    const { single, firstRun } = await startRunWithPendingSingle();
+
+    single.reject({ ok: false, code: "LICENSE_INVALID", message: "라이선스 확인이 필요합니다. 다시 인증해 주세요." });
+    await firstRun;
+
+    expect(toast).not.toHaveBeenCalled();
   });
 
   it("늦은 재시도 회차는 새 실행의 카드에 표시되지 않는다", async () => {
@@ -592,7 +611,7 @@ describe("카드 재시도 버튼 분기", () => {
   });
 
   it.each([
-    ["성공", (d: ReturnType<typeof deferred<any>>) => d.resolve(coupangProduct(11, 1))],
+    ["성공", (d: ReturnType<typeof deferred<any>>) => d.resolve(proxyItem(11, 1))],
     ["실패", (d: ReturnType<typeof deferred<any>>) => d.reject({ ok: false, code: "RATE_LIMITED", message: "요청 과다" })],
   ])("새 실행이 시작된 뒤 도착한 이전 실행의 재시도 %s 는 카드를 바꾸지 않고 토스트도 띄우지 않는다", async (_label, settle) => {
     store.setProducts([card("d1", "11", "1")]);

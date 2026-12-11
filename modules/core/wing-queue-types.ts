@@ -1,4 +1,7 @@
-import type { PreMatchingSearchResponse } from "@/types";
+import type { WingProxyItem } from "@/modules/core/wing-proxy-contract";
+
+/** wing-proxy 성공 응답에서 익스텐션이 쓰는 부분. */
+export type WingProxyResult = { items: WingProxyItem[] };
 
 /** 쿠팡윙 요청 큐가 돌려주는 실패 코드. content 의 기존 판정은 `code`·`message` 로 동작한다. */
 export type WingErrorCode =
@@ -8,7 +11,7 @@ export type WingErrorCode =
   | "RATE_LIMITED"
   | "CANCELLED"
   | "QUEUE_DISCONNECTED"
-  | "SEARCH_RESTRICTED";
+  | "LICENSE_INVALID";
 
 export type WingFailure = {
   ok: false;
@@ -19,15 +22,16 @@ export type WingFailure = {
 };
 
 export type QueueResult =
-  | { ok: true; data: PreMatchingSearchResponse }
+  | { ok: true; data: WingProxyResult }
   | WingFailure;
 
 /** 실행기(한 번의 쿠팡윙 요청) 판정 결과. 재시도·대기는 큐가 정한다. */
 export type WingOutcome =
-  | { kind: "ok"; data: PreMatchingSearchResponse }
+  | { kind: "ok"; data: WingProxyResult }
   | { kind: "blocked" }
   | { kind: "html" }
-  | { kind: "error"; failure: WingFailure };
+  /** sessionExpired 는 쿠팡이 세션을 거절했을 때만 true 다(쿠키가 없을 때와 구분해 세션 래치를 건다). */
+  | { kind: "error"; failure: WingFailure; sessionExpired?: true };
 
 /** content ↔ background 포트 이름 */
 export const WING_QUEUE_PORT_NAME = "wing-queue";
@@ -59,13 +63,12 @@ export const WING_MESSAGES = {
   NO_PRODUCT_ID: "키워드가 없습니다.",
   NO_XSRF_TOKEN: "새 탭에서 쿠팡윙 로그인을 해주세요",
   TIMEOUT: "응답이 늦어 요청을 중단했습니다. 다시 시도해주세요.",
-  // 「로그인」 글자가 있지만 로그인 안내 판정(isLoginRequiredError)은 이 코드를 로그인 안내로 보지 않는다.
-  SEARCH_RESTRICTED:
-    "쿠팡윙에서 이 계정의 상품 검색을 일시 제한해 지표를 불러올 수 없어요. 다른 계정으로 로그인하거나 제한이 풀린 뒤 다시 시도해 주세요.",
+  SEARCH_FAILED: "상품 검색 요청 실패: \n\n 잠시 후 다시 시도해주세요",
+  // 「로그인」 글자를 넣지 않는다 — 로그인 안내 판정(isLoginRequiredError)이 문구로도 판정한다.
+  LICENSE_INVALID: "라이선스 확인이 필요합니다. 다시 인증해 주세요.",
+  PROXY_DISABLED: "지표 조회가 잠시 중단되었습니다.",
+  UPDATE_REQUIRED: "익스텐션을 업데이트해 주세요.",
 } as const;
-
-/** 상품 검색 제한(SEARCH_RESTRICTED) 토스트 제목. 다시 눌러도 소용없으니 「요청 실패」 대신 쓴다. */
-export const SEARCH_RESTRICTED_TITLE = "지표를 볼 수 없는 계정";
 
 export function wingFailure(
   code: WingErrorCode,
@@ -78,4 +81,16 @@ export function wingFailure(
 /** 시간 초과(실행기 마감·큐 실행 감시)는 일반 실패 코드로 보낸다. */
 export function timeoutFailure(): WingFailure {
   return wingFailure("PRE_MATCHING_SEARCH_FAILED", WING_MESSAGES.TIMEOUT);
+}
+
+/** 네트워크 요청 없이 즉시 끝난 결과(래치 단락). 큐가 다음 전송 간격을 두지 않는 표시다. */
+const instantOutcomes = new WeakSet<WingOutcome>();
+
+export function markInstantOutcome(outcome: WingOutcome): WingOutcome {
+  instantOutcomes.add(outcome);
+  return outcome;
+}
+
+export function isInstantOutcome(outcome: WingOutcome): boolean {
+  return instantOutcomes.has(outcome);
 }

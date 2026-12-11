@@ -39,9 +39,9 @@ export function injectHelloBannerAfterHeader(
 export function injectProductInfoAfterHeader(info: {
   productId: string;
   itemId?: string | number;
-  brandName?: string;
-  pvLast28Day?: number;
-  salesLast28d?: number;
+  brand?: string;
+  views28d?: number;
+  sales28d?: number;
   rateText?: string;
   totalSales?: string;
   revenueHidden?: boolean;
@@ -65,9 +65,11 @@ export function injectProductInfoAfterHeader(info: {
   const el = document.createElement("div");
   el.className = "ct-prodinfo compact";
   // brand 는 API 산 외부 문자열이므로 innerHTML 주입 전 이스케이프한다(DOM XSS 방어).
-  const brand = escapeHtml(info.brandName ?? "-");
-  const pv = info.pvLast28Day ?? "-";
-  const sales = info.salesLast28d ?? "-";
+  const brand = escapeHtml(info.brand ?? "-");
+  const pv = info.views28d ?? "-";
+  const sales = info.sales28d ?? "-";
+  // 판매량이 없으면(프록시가 sales28d 를 생략) 단위 없이 '-' 만 보인다.
+  const salesText = fmtInt(sales) === "-" ? "-" : `${fmtInt(sales)}개`;
   const rate = info.rateText ?? "-";
   const totalSales = info.totalSales ?? "-";
   // 경고는 최종 매출 숨김 판정(revenueHidden)만으로 결정한다.
@@ -103,9 +105,7 @@ export function injectProductInfoAfterHeader(info: {
         <span class="kv"><span class="label">조회</span><span class="value chip pv">${fmtInt(
           pv,
         )}</span></span>
-        <span class="kv"><span class="label">판매<span class="ct-info-icon">&#9432;<span class="ct-info-tooltip">해당 판매량은 옵션별 판매량이 아닌<br>전체 옵션을 합산한 총 판매량임</span></span></span><span class="value chip sales">${fmtInt(
-          sales,
-        )}개</span></span>
+        <span class="kv"><span class="label">판매<span class="ct-info-icon">&#9432;<span class="ct-info-tooltip">해당 판매량은 옵션별 판매량이 아닌<br>전체 옵션을 합산한 총 판매량임</span></span></span><span class="value chip sales">${salesText}</span></span>
         <span class="kv"><span class="label">전환</span><span class="value chip rate">${rate}</span></span>
         <span class="kv"><span class="label">매출</span>${revenueDisplay}</span>
       </div>

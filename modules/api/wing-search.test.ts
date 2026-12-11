@@ -1,33 +1,54 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { executeWingSearch } from "./wing-search";
+import { WING_PROXY_CONTRACT } from "@/modules/core/wing-proxy-contract";
 
-const SEARCH_URL =
-  "https://wing.coupang.com/tenants/seller-web/post-matching/search";
-const OK_DATA = { result: [{ productId: 1 }] } as any;
+const SUPABASE_URL = "https://proj.supabase.co";
+const SUPABASE_KEY = "anon-key";
+const PROXY_URL = `${SUPABASE_URL}/functions/v1/product-metrics`;
+const ITEMS = [{ pid: 1, iid: 2, brand: "b", views28d: 10, sales28d: 3 }];
+const COOKIE_VALUES: Record<string, string> = Object.fromEntries(
+  WING_PROXY_CONTRACT.cookieNames.map((name, i) => [name, `cookie-${i}`]),
+);
 
-type Cookies = Record<string, string | undefined>;
+const GENERIC_MESSAGE = "상품 검색 요청 실패: \n\n 잠시 후 다시 시도해주세요";
+const TIMEOUT_MESSAGE = "응답이 늦어 요청을 중단했습니다. 다시 시도해주세요.";
+const LICENSE_MESSAGE = "라이선스 확인이 필요합니다. 다시 인증해 주세요.";
+const LOGIN_MESSAGE = "새 탭에서 쿠팡윙 로그인을 해주세요";
 
-// 공유 의존성(네트워크·쿠키·타이머)만 대역으로 둔다.
-function makeDeps(opts: {
-  cookies?: Cookies | (() => Cookies);
-  fetch?: (url: string, init: RequestInit) => Promise<Response>;
-  getCookie?: (name: string) => Promise<string | undefined>;
-}) {
+type License = { system: string; activationToken: string } | null;
+
+// 프록시(비관리 외부 의존성)·쿠키·저장소·타이머만 대역으로 둔다.
+function makeDeps(
+  opts: {
+    fetch?: (url: string, init: RequestInit) => Promise<Response>;
+    cookies?: Record<string, string | undefined>;
+    getCookie?: (name: string) => Promise<string | undefined>;
+    license?: License;
+    deviceId?: string;
+  } = {},
+) {
   const requests: { url: string; init: RequestInit }[] = [];
+  const cookieReads: string[] = [];
   const timers: { fn: () => void; ms: number; cleared: boolean }[] = [];
-  const cookies = opts.cookies ?? {
-    "XSRF-TOKEN": "tok",
-    sxSessionId: "sess",
-  };
+  const cookies = opts.cookies ?? COOKIE_VALUES;
   const deps = {
+    supabaseUrl: SUPABASE_URL,
+    supabaseKey: SUPABASE_KEY,
     fetch: (async (url: string, init: RequestInit) => {
       requests.push({ url, init });
-      return opts.fetch!(url, init);
+      return (opts.fetch ?? (async () => jsonRes({ version: 1, items: ITEMS })))(url, init);
     }) as unknown as typeof fetch,
     getCookie:
       opts.getCookie ??
-      (async (name: string) =>
-        (typeof cookies === "function" ? cookies() : cookies)[name]),
+      (async (name: string) => {
+        cookieReads.push(name);
+        return cookies[name];
+      }),
+    getLicense: async () =>
+      (opts.license === undefined
+        ? { system: "A", activationToken: "act-token" }
+        : opts.license) as any,
+    getOrCreateDeviceId: async () => opts.deviceId ?? "device-1",
     setTimer: (fn: () => void, ms: number) => {
       const t = { fn, ms, cleared: false };
       timers.push(t);
@@ -37,458 +58,348 @@ function makeDeps(opts: {
       (h as { cleared: boolean }).cleared = true;
     },
   };
-  return { deps, requests, timers };
+  return { deps, requests, cookieReads, timers };
 }
 
-const jsonRes = (body: unknown, status = 200, type = "application/json") =>
-  new Response(typeof body === "string" ? body : JSON.stringify(body), {
+const jsonRes = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
     status,
-    headers: type ? { "content-type": type } : {},
+    headers: { "content-type": "application/json" },
   });
 
 const neverSettles = <T>() => new Promise<T>(() => {});
 
-// fetch 가 signal abort 로 reject 되는 현실적인 대역
-const abortableFetch =
-  () => (_url: string, init: RequestInit) =>
-    new Promise<Response>((_res, rej) => {
-      init.signal?.addEventListener("abort", () =>
-        rej(new DOMException("aborted", "AbortError")),
-      );
-    });
-
-const TIMEOUT_FAILURE = {
-  kind: "error",
-  failure: {
-    ok: false,
-    code: "PRE_MATCHING_SEARCH_FAILED",
-    message: "응답이 늦어 요청을 중단했습니다. 다시 시도해주세요.",
-  },
-};
-
-describe("AC1 쿠키·fetch 실패와 signal", () => {
-  it("XSRF 쿠키가 없으면 NO_XSRF_TOKEN 실패를 돌려주고 fetch 를 부르지 않는다", async () => {
-    const { deps, requests } = makeDeps({
-      cookies: { sxSessionId: "sess" },
-      fetch: async () => jsonRes(OK_DATA),
-    });
-
-    const out = await executeWingSearch("k", new AbortController().signal, deps);
-
-    expect(out).toMatchObject({
-      kind: "error",
-      failure: { code: "NO_XSRF_TOKEN" },
-    });
-    expect(requests).toHaveLength(0);
+const abortableFetch = () => (_url: string, init: RequestInit) =>
+  new Promise<Response>((_res, rej) => {
+    init.signal?.addEventListener("abort", () =>
+      rej(new DOMException("aborted", "AbortError")),
+    );
   });
 
-  it("sxSessionId 쿠키가 없으면 NO_XSRF_TOKEN 실패를 돌려준다", async () => {
-    const { deps } = makeDeps({
-      cookies: { "XSRF-TOKEN": "tok" },
-      fetch: async () => jsonRes(OK_DATA),
-    });
+const run = (deps: ReturnType<typeof makeDeps>["deps"], signal = new AbortController().signal) =>
+  executeWingSearch("키워드", signal, deps);
 
-    const out = await executeWingSearch("k", new AbortController().signal, deps);
+describe("프록시 요청 모양", () => {
+  it("POST ${SUPABASE_URL}/functions/v1/product-metrics 에 Supabase 공개 키 헤더 · credentials omit 으로 보낸다", async () => {
+    const { deps, requests } = makeDeps();
 
-    expect(out).toMatchObject({
-      kind: "error",
-      failure: {
-        code: "NO_XSRF_TOKEN",
-        message: "새 탭에서 쿠팡윙 로그인을 해주세요",
+    await run(deps);
+
+    expect(requests).toHaveLength(1);
+    const { url, init } = requests[0];
+    expect({ url, method: init.method, credentials: init.credentials, headers: init.headers }).toEqual({
+      url: PROXY_URL,
+      method: "POST",
+      credentials: "omit",
+      headers: {
+        Authorization: `Bearer ${SUPABASE_KEY}`,
+        apikey: SUPABASE_KEY,
+        "content-type": "application/json",
       },
     });
   });
 
-  it("마감 전 fetch 가 throw 하면 NO_XSRF_TOKEN 실패다", async () => {
+  it("본문 키는 정확히 system, activationToken, deviceId, keyword, cookies 이고 값은 저장 라이선스·기기 ID·키워드다", async () => {
+    const { deps, requests } = makeDeps();
+
+    await run(deps);
+
+    const body = JSON.parse(String(requests[0].init.body));
+    expect(Object.keys(body).sort()).toEqual(
+      ["activationToken", "cookies", "deviceId", "keyword", "system"],
+    );
+    expect(body).toMatchObject({
+      system: "A",
+      activationToken: "act-token",
+      deviceId: "device-1",
+      keyword: "키워드",
+    });
+  });
+
+  it("200자를 넘거나 제어문자가 든 키워드는 프록시 계약에 맞춰 잘라서 보낸다", async () => {
+    const { deps, requests } = makeDeps();
+
+    await executeWingSearch(`a\nb${"x".repeat(300)}`, new AbortController().signal, deps);
+
+    const sent = JSON.parse(String(requests[0].init.body)).keyword as string;
+    expect(sent.length).toBeLessThanOrEqual(200);
+    expect(sent).not.toMatch(/[\x00-\x1F\x7F]/); // eslint-disable-line no-control-regex
+  });
+
+  it("키워드가 제어문자뿐이면 프록시를 부르지 않고 실패한다", async () => {
+    const { deps, requests } = makeDeps();
+
+    const out = await executeWingSearch("\n\t", new AbortController().signal, deps);
+
+    expect(requests).toHaveLength(0);
+    expect(out.kind).toBe("error");
+  });
+
+  it.each([
+    ["B", "B"],
+    ["C", "B"],
+    [undefined, "B"],
+  ])("저장 라이선스 system 이 %s 이면 본문 system 은 %s 다", async (stored, sent) => {
+    const { deps, requests } = makeDeps({
+      license: { system: stored as string, activationToken: "act-token" },
+    });
+
+    await run(deps);
+
+    expect(JSON.parse(String(requests[0].init.body)).system).toBe(sent);
+  });
+
+  it("cookies 키는 계약 cookieNames 와 같고 값은 브라우저 쿠키 값 그대로다", async () => {
+    const { deps, requests, cookieReads } = makeDeps();
+
+    await run(deps);
+
+    const body = JSON.parse(String(requests[0].init.body));
+    expect(Object.keys(body.cookies).sort()).toEqual([...WING_PROXY_CONTRACT.cookieNames].sort());
+    expect(body.cookies).toEqual(COOKIE_VALUES);
+    expect([...cookieReads].sort()).toEqual([...WING_PROXY_CONTRACT.cookieNames].sort());
+  });
+
+});
+
+describe("프록시를 부르지 않는 로컬 실패", () => {
+  it.each(WING_PROXY_CONTRACT.cookieNames.map((name) => [name]))(
+    "쿠키 %s 가 없으면 NO_XSRF_TOKEN 이고 프록시를 부르지 않는다",
+    async (missing) => {
+      const { deps, requests } = makeDeps({
+        cookies: { ...COOKIE_VALUES, [missing]: undefined },
+      });
+
+      const out = await run(deps);
+
+      expect(out).toEqual({
+        kind: "error",
+        failure: { ok: false, code: "NO_XSRF_TOKEN", message: LOGIN_MESSAGE, error: LOGIN_MESSAGE },
+      });
+      expect(requests).toHaveLength(0);
+    },
+  );
+
+  it("저장 라이선스가 없으면 LICENSE_INVALID 이고 프록시를 부르지 않는다", async () => {
+    const { deps, requests } = makeDeps({ license: null });
+
+    const out = await run(deps);
+
+    expect(out).toEqual({
+      kind: "error",
+      failure: { ok: false, code: "LICENSE_INVALID", message: LICENSE_MESSAGE, error: LICENSE_MESSAGE },
+    });
+    expect(requests).toHaveLength(0);
+  });
+
+  it("기기 ID 가 없으면 LICENSE_INVALID 이고 프록시를 부르지 않는다", async () => {
+    const { deps, requests } = makeDeps({ deviceId: "" });
+
+    const out = await run(deps);
+
+    expect(out).toMatchObject({ kind: "error", failure: { code: "LICENSE_INVALID" } });
+    expect(requests).toHaveLength(0);
+  });
+
+  it("쿠키 읽기가 throw 하면 PRE_MATCHING_SEARCH_FAILED 이고 프록시를 부르지 않는다", async () => {
+    const { deps, requests } = makeDeps({
+      getCookie: async () => {
+        throw new Error("cookies api down");
+      },
+    });
+
+    const out = await run(deps);
+
+    expect(out).toMatchObject({ kind: "error", failure: { code: "PRE_MATCHING_SEARCH_FAILED" } });
+    expect(requests).toHaveLength(0);
+  });
+});
+
+describe("오류 코드 표 — 프록시 응답 → WingOutcome", () => {
+  const generic = { kind: "error", failure: { code: "PRE_MATCHING_SEARCH_FAILED", message: GENERIC_MESSAGE } };
+
+  it.each([
+    ["ORIGIN_FORBIDDEN", 403],
+    ["INTERNAL_ERROR", 500],
+    ["METHOD_NOT_ALLOWED", 405],
+    ["PAYLOAD_TOO_LARGE", 413],
+    ["REQUEST_TIMEOUT", 408],
+    ["INVALID_REQUEST", 400],
+    ["UPSTREAM_ERROR", 502],
+  ])("%s(%i) → PRE_MATCHING_SEARCH_FAILED", async (code, status) => {
+    const { deps } = makeDeps({ fetch: async () => jsonRes({ code }, status) });
+
+    expect(await run(deps)).toMatchObject(generic);
+  });
+
+  it("PROXY_DISABLED(503) → PRE_MATCHING_SEARCH_FAILED 「지표 조회가 잠시 중단되었습니다.」", async () => {
+    const { deps } = makeDeps({ fetch: async () => jsonRes({ code: "PROXY_DISABLED" }, 503) });
+
+    expect(await run(deps)).toMatchObject({
+      kind: "error",
+      failure: { code: "PRE_MATCHING_SEARCH_FAILED", message: "지표 조회가 잠시 중단되었습니다." },
+    });
+  });
+
+  it("LICENSE_INVALID(403) → LICENSE_INVALID 실패", async () => {
+    const { deps } = makeDeps({ fetch: async () => jsonRes({ code: "LICENSE_INVALID" }, 403) });
+
+    expect(await run(deps)).toEqual({
+      kind: "error",
+      failure: { ok: false, code: "LICENSE_INVALID", message: LICENSE_MESSAGE, error: LICENSE_MESSAGE },
+    });
+  });
+
+  it.each([
+    ["PROXY_RATE_LIMITED", 429],
+    ["PROXY_BUSY", 429],
+    ["UPSTREAM_BLOCKED", 502],
+  ])("%s(%i) → blocked", async (code, status) => {
+    const { deps } = makeDeps({ fetch: async () => jsonRes({ code }, status) });
+
+    expect(await run(deps)).toEqual({ kind: "blocked" });
+  });
+
+  it("SESSION_EXPIRED(502) → NO_XSRF_TOKEN 로그인 안내 + 세션 만료 표시", async () => {
+    const { deps } = makeDeps({ fetch: async () => jsonRes({ code: "SESSION_EXPIRED" }, 502) });
+
+    expect(await run(deps)).toEqual({
+      kind: "error",
+      failure: { ok: false, code: "NO_XSRF_TOKEN", message: LOGIN_MESSAGE, error: LOGIN_MESSAGE },
+      sessionExpired: true,
+    });
+  });
+
+  it("UPSTREAM_TIMEOUT(504) → 시간 초과 실패", async () => {
+    const { deps } = makeDeps({ fetch: async () => jsonRes({ code: "UPSTREAM_TIMEOUT" }, 504) });
+
+    expect(await run(deps)).toMatchObject({
+      kind: "error",
+      failure: { code: "PRE_MATCHING_SEARCH_FAILED", message: TIMEOUT_MESSAGE },
+    });
+  });
+
+  it("200 { version: 1, items } → ok 이고 items 를 그대로 돌려준다", async () => {
+    const { deps } = makeDeps();
+
+    expect(await run(deps)).toEqual({ kind: "ok", data: { items: ITEMS } });
+  });
+
+  it("200 { version: 2 } → PRE_MATCHING_SEARCH_FAILED 「익스텐션을 업데이트해 주세요.」", async () => {
+    const { deps } = makeDeps({ fetch: async () => jsonRes({ version: 2, items: ITEMS }) });
+
+    expect(await run(deps)).toMatchObject({
+      kind: "error",
+      failure: { code: "PRE_MATCHING_SEARCH_FAILED", message: "익스텐션을 업데이트해 주세요." },
+    });
+  });
+
+  it("200 { version: 1 } 인데 items 가 배열이 아니면 PRE_MATCHING_SEARCH_FAILED", async () => {
+    const { deps } = makeDeps({ fetch: async () => jsonRes({ version: 1, items: null }) });
+
+    expect(await run(deps)).toMatchObject(generic);
+  });
+
+  it.each([
+    ["게이트웨이 546", () => jsonRes({ code: "BOOT_ERROR", message: "boot" }, 546)],
+    ["code 없는 JSON", () => jsonRes({ message: "oops" }, 500)],
+    ["비JSON 본문", () => new Response("<html>bad gateway</html>", { status: 502, headers: { "content-type": "text/html" } })],
+    ["200 비JSON 본문", () => new Response("not json", { status: 200 })],
+    ["200 code 없는 JSON", () => jsonRes({ hello: 1 })],
+    ["계약에 없는 code", () => jsonRes({ code: "SOMETHING_NEW" }, 502)],
+  ])("계약 밖 응답(%s) → PRE_MATCHING_SEARCH_FAILED", async (_label, make) => {
+    const { deps } = makeDeps({ fetch: async () => make() });
+
+    expect(await run(deps)).toMatchObject(generic);
+  });
+
+  it("fetch 예외는 로그인 안내(NO_XSRF_TOKEN)가 아니라 PRE_MATCHING_SEARCH_FAILED 다", async () => {
     const { deps } = makeDeps({
       fetch: async () => {
         throw new TypeError("Failed to fetch");
       },
     });
 
-    const out = await executeWingSearch("k", new AbortController().signal, deps);
-
-    expect(out).toMatchObject({
-      kind: "error",
-      failure: { code: "NO_XSRF_TOKEN" },
-    });
+    expect(await run(deps)).toMatchObject(generic);
   });
 
-  it("쿠키 읽기가 throw 하면 PRE_MATCHING_SEARCH_FAILED 실패다", async () => {
-    const { deps } = makeDeps({
-      getCookie: async () => {
-        throw new Error("cookies api down");
-      },
-      fetch: async () => jsonRes(OK_DATA),
-    });
+  it("어떤 응답이어도 한 번 호출에 fetch 는 1번이다(재시도는 큐가 정한다)", async () => {
+    const { deps, requests } = makeDeps({ fetch: async () => jsonRes({ code: "UPSTREAM_ERROR" }, 502) });
 
-    const out = await executeWingSearch("k", new AbortController().signal, deps);
-
-    expect(out).toMatchObject({
-      kind: "error",
-      failure: {
-        code: "PRE_MATCHING_SEARCH_FAILED",
-        message: "cookies api down",
-      },
-    });
-  });
-
-  it("이미 abort 된 signal 이면 fetch 를 부르지 않고 실패한다", async () => {
-    const { deps, requests } = makeDeps({ fetch: async () => jsonRes(OK_DATA) });
-    const ac = new AbortController();
-    ac.abort();
-
-    const out = await executeWingSearch("k", ac.signal, deps);
-
-    expect(out).toMatchObject(TIMEOUT_FAILURE);
-    expect(requests).toHaveLength(0);
-  });
-
-  it("실행 중 signal 이 abort 되면 fetch 를 끊고 PRE_MATCHING_SEARCH_FAILED 실패다", async () => {
-    const { deps, requests } = makeDeps({ fetch: abortableFetch() });
-    const ac = new AbortController();
-
-    const pending = executeWingSearch("k", ac.signal, deps);
-    await vi.waitFor(() => expect(requests).toHaveLength(1));
-    ac.abort();
-    const out = await pending;
-
-    expect(out).toMatchObject(TIMEOUT_FAILURE);
-    expect(requests[0].init.signal?.aborted).toBe(true);
-  });
-});
-
-describe("AC2 응답 판정", () => {
-  const run = async (res: () => Response) => {
-    const { deps } = makeDeps({ fetch: async () => res() });
-    return executeWingSearch("k", new AbortController().signal, deps);
-  };
-
-  it("429 는 blocked 다", async () => {
-    expect(await run(() => jsonRes({}, 429))).toEqual({ kind: "blocked" });
-  });
-
-  it("403 + text/html 은 html 이다", async () => {
-    expect(await run(() => jsonRes("<html/>", 403, "text/html"))).toEqual({
-      kind: "html",
-    });
-  });
-
-  it("403 + 헤더 없음 + HTML 본문은 html 이다", async () => {
-    expect(await run(() => jsonRes("<html/>", 403, ""))).toEqual({
-      kind: "html",
-    });
-  });
-
-  it("200 + text/html 은 html 이다", async () => {
-    expect(await run(() => jsonRes("<html/>", 200, "text/html"))).toEqual({
-      kind: "html",
-    });
-  });
-
-  it("200 + 깨진 JSON 은 html 이다", async () => {
-    expect(await run(() => jsonRes("{broken", 200))).toEqual({ kind: "html" });
-  });
-
-  it("500 + JSON 본문은 PRE_MATCHING_SEARCH_FAILED 이고 error 에 본문을 담는다", async () => {
-    const out = await run(() => jsonRes({ msg: "boom" }, 500));
-
-    expect(out).toEqual({
-      kind: "error",
-      failure: {
-        ok: false,
-        code: "PRE_MATCHING_SEARCH_FAILED",
-        message: "[500] 상품 검색 요청 실패: \n\n 잠시 후 다시 시도해주세요",
-        error: '{"msg":"boom"}',
-      },
-    });
-  });
-
-  it("정상 JSON 은 ok 이고 data 를 그대로 돌려준다", async () => {
-    expect(await run(() => jsonRes(OK_DATA))).toEqual({
-      kind: "ok",
-      data: OK_DATA,
-    });
-  });
-
-  it("결과가 data 로 한 번 감싸여 와도 안의 검색 결과를 돌려준다", async () => {
-    const outcome = await run(() => jsonRes({ success: true, data: OK_DATA }));
-
-    expect(outcome).toEqual({ kind: "ok", data: OK_DATA });
-  });
-});
-
-describe("AC3 20초 실행 마감", () => {
-  it("쿠키 읽기가 끝나지 않으면 마감에 시간 초과 실패다", async () => {
-    const { deps, timers } = makeDeps({
-      getCookie: () => neverSettles<string>(),
-      fetch: async () => jsonRes(OK_DATA),
-    });
-
-    const pending = executeWingSearch("k", new AbortController().signal, deps);
-    expect(timers.map((t) => t.ms)).toEqual([20_000]);
-    timers[0].fn();
-
-    expect(await pending).toMatchObject(TIMEOUT_FAILURE);
-  });
-
-  it("fetch 가 끝나지 않으면 마감에 abort 하고 시간 초과 실패다", async () => {
-    const { deps, timers, requests } = makeDeps({ fetch: abortableFetch() });
-
-    const pending = executeWingSearch("k", new AbortController().signal, deps);
-    await vi.waitFor(() => expect(requests).toHaveLength(1));
-    timers[0].fn();
-
-    expect(await pending).toMatchObject(TIMEOUT_FAILURE);
-    expect(requests[0].init.signal?.aborted).toBe(true);
-  });
-
-  it("본문 읽기가 끝나지 않으면 html 이 아니라 시간 초과 실패다", async () => {
-    const hangingBody = {
-      status: 200,
-      ok: true,
-      headers: new Headers({ "content-type": "application/json" }),
-      text: () => neverSettles<string>(),
-    } as unknown as Response;
-    const { deps, timers, requests } = makeDeps({
-      fetch: async () => hangingBody,
-    });
-
-    const pending = executeWingSearch("k", new AbortController().signal, deps);
-    await vi.waitFor(() => expect(requests).toHaveLength(1));
-    timers[0].fn();
-
-    expect(await pending).toMatchObject(TIMEOUT_FAILURE);
-  });
-
-  it("본문 읽기가 abort 로 reject 돼도 html 이 아니라 시간 초과 실패다", async () => {
-    const abortedBody = (init: RequestInit) =>
-      ({
-        status: 200,
-        ok: true,
-        headers: new Headers({ "content-type": "application/json" }),
-        text: () =>
-          new Promise<string>((_res, rej) =>
-            init.signal?.addEventListener("abort", () =>
-              rej(new DOMException("aborted", "AbortError")),
-            ),
-          ),
-      }) as unknown as Response;
-    const { deps, timers, requests } = makeDeps({
-      fetch: async (_u, init) => abortedBody(init),
-    });
-
-    const pending = executeWingSearch("k", new AbortController().signal, deps);
-    await vi.waitFor(() => expect(requests).toHaveLength(1));
-    timers[0].fn();
-
-    expect(await pending).toMatchObject(TIMEOUT_FAILURE);
-  });
-
-  it("정상 종료하면 마감 타이머를 해제한다", async () => {
-    const { deps, timers } = makeDeps({ fetch: async () => jsonRes(OK_DATA) });
-
-    await executeWingSearch("k", new AbortController().signal, deps);
-
-    expect(timers.every((t) => t.cleared)).toBe(true);
-  });
-});
-
-describe("AC2 보강 — 조기 판정 뒤 남은 본문 정리", () => {
-  // 본문이 끝나지 않는 응답. 본문 스트림이 취소되면 기록한다.
-  const endlessBodyRes = (status: number, type: string) => {
-    const body = { cancelled: false };
-    const stream = new ReadableStream<Uint8Array>({
-      pull: () => neverSettles<void>(),
-      cancel: () => {
-        body.cancelled = true;
-      },
-    });
-    const res = new Response(stream, {
-      status,
-      headers: { "content-type": type },
-    });
-    return { res, body };
-  };
-
-  it.each([
-    ["429", 429, "application/json", { kind: "blocked" }],
-    ["text/html", 200, "text/html", { kind: "html" }],
-  ] as const)(
-    "%s 응답이면 판정을 돌려주기 전에 남은 본문 전송을 끊는다",
-    async (_name, status, type, expected) => {
-      const { res, body } = endlessBodyRes(status, type);
-      const { deps } = makeDeps({ fetch: async () => res });
-
-      const out = await executeWingSearch("k", new AbortController().signal, deps);
-
-      expect(out).toEqual(expected);
-      expect(body.cancelled).toBe(true);
-    },
-  );
-
-  it("본문 취소가 끝나기 전에는 판정을 돌려주지 않는다", async () => {
-    const stream = new ReadableStream<Uint8Array>({
-      pull: () => neverSettles<void>(),
-      cancel: () => neverSettles<void>(),
-    });
-    const res = new Response(stream, {
-      status: 429,
-      headers: { "content-type": "application/json" },
-    });
-    const { deps } = makeDeps({ fetch: async () => res });
-    const outcome = { settled: false };
-
-    void executeWingSearch("k", new AbortController().signal, deps).then(() => {
-      outcome.settled = true;
-    });
-    await new Promise((r) => setTimeout(r, 0));
-
-    expect(outcome.settled).toBe(false);
-  });
-});
-
-describe("AC4 요청 모양", () => {
-  it("쿠팡윙 화면과 같은 post-matching 상품 검색 요청(URL·method·헤더·credentials·body)을 보낸다", async () => {
-    const { deps, requests } = makeDeps({
-      cookies: { "XSRF-TOKEN": "a%2Fb%3D", sxSessionId: "sess" },
-      fetch: async () => jsonRes(OK_DATA),
-    });
-
-    await executeWingSearch("키워드", new AbortController().signal, deps);
-
-    expect(requests[0].url).toBe(SEARCH_URL);
-    expect(requests[0].init).toMatchObject({
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-xsrf-token": "a/b=",
-      },
-      credentials: "include",
-    });
-    expect(requests[0].init.body).toBe(
-      '{"keyword":"키워드","excludedProductIds":[],"searchPage":0,"searchOrder":"DEFAULT"}',
-    );
-  });
-});
-
-describe("AC5 매 호출 새 쿠키와 fetch 1번", () => {
-  it("두 번째 호출은 바뀐 쿠키 값을 x-xsrf-token 에 쓴다", async () => {
-    let current = "old";
-    const { deps, requests } = makeDeps({
-      cookies: () => ({ "XSRF-TOKEN": current, sxSessionId: "sess" }),
-      fetch: async () => jsonRes(OK_DATA),
-    });
-
-    await executeWingSearch("k", new AbortController().signal, deps);
-    current = "new";
-    await executeWingSearch("k", new AbortController().signal, deps);
-
-    expect(
-      requests.map((r) => (r.init.headers as Record<string, string>)["x-xsrf-token"]),
-    ).toEqual(["old", "new"]);
-  });
-
-  it("html 응답이어도 한 번 호출에 fetch 는 1번이다(재시도 없음)", async () => {
-    const { deps, requests } = makeDeps({
-      fetch: async () => jsonRes("<html/>", 200, "text/html"),
-    });
-
-    await executeWingSearch("k", new AbortController().signal, deps);
+    await run(deps);
 
     expect(requests).toHaveLength(1);
   });
 });
 
-describe("AC1 보강 — 본문 읽기 실패·쿠키 형식", () => {
-  it("abort 와 무관하게 본문 읽기가 reject 되면 그 메시지의 PRE_MATCHING_SEARCH_FAILED 실패다", async () => {
-    const brokenBody = {
-      status: 200,
-      ok: true,
-      headers: new Headers({ "content-type": "application/json" }),
-      text: () => Promise.reject(new Error("body stream broken")),
-    } as unknown as Response;
-    const { deps } = makeDeps({ fetch: async () => brokenBody });
+describe("20초 실행 마감과 signal", () => {
+  const TIMEOUT = { kind: "error", failure: { code: "PRE_MATCHING_SEARCH_FAILED", message: TIMEOUT_MESSAGE } };
 
-    const out = await executeWingSearch("k", new AbortController().signal, deps);
+  it("이미 abort 된 signal 이면 fetch 를 부르지 않고 시간 초과 실패다", async () => {
+    const { deps, requests } = makeDeps();
+    const ac = new AbortController();
+    ac.abort();
 
-    expect(out).toMatchObject({
-      kind: "error",
-      failure: {
-        code: "PRE_MATCHING_SEARCH_FAILED",
-        message: "body stream broken",
-      },
-    });
-  });
-
-  it("XSRF 쿠키가 깨진 퍼센트 인코딩이면 NO_XSRF_TOKEN 이고 fetch 를 부르지 않는다", async () => {
-    const { deps, requests } = makeDeps({
-      cookies: { "XSRF-TOKEN": "%E0%A4%A", sxSessionId: "sess" },
-      fetch: async () => jsonRes(OK_DATA),
-    });
-
-    const out = await executeWingSearch("k", new AbortController().signal, deps);
-
-    expect(out).toMatchObject({
-      kind: "error",
-      failure: { code: "NO_XSRF_TOKEN" },
-    });
+    expect(await run(deps, ac.signal)).toMatchObject(TIMEOUT);
     expect(requests).toHaveLength(0);
   });
-});
 
-describe("AC3 보강 — 리스너·타이머 정리", () => {
-  it("정상 종료 뒤 큐 signal 을 abort 해도 끝난 fetch 의 signal 은 aborted 가 아니다", async () => {
-    const { deps, requests } = makeDeps({ fetch: async () => jsonRes(OK_DATA) });
-    const queue = new AbortController();
+  it("실행 중 큐 signal 이 abort 되면 fetch 를 끊고 시간 초과 실패다", async () => {
+    const { deps, requests } = makeDeps({ fetch: abortableFetch() });
+    const ac = new AbortController();
 
-    await executeWingSearch("k", queue.signal, deps);
-    queue.abort();
+    const p = run(deps, ac.signal);
+    await new Promise((r) => setTimeout(r, 0));
+    ac.abort();
 
-    expect(requests[0].init.signal?.aborted).toBe(false);
+    expect(await p).toMatchObject(TIMEOUT);
+    expect(requests[0].init.signal?.aborted).toBe(true);
   });
 
-  it("쿠키 없음 경로에서도 마감 타이머를 해제한다", async () => {
-    const { deps, timers } = makeDeps({
-      cookies: {},
-      fetch: async () => jsonRes(OK_DATA),
-    });
+  it("fetch 가 끝나지 않으면 20초 마감에 abort 하고 시간 초과 실패다", async () => {
+    const { deps, timers, requests } = makeDeps({ fetch: abortableFetch() });
 
-    await executeWingSearch("k", new AbortController().signal, deps);
-
-    expect(timers.every((t) => t.cleared)).toBe(true);
-  });
-
-  it("쿠키 읽기가 마감 뒤에 끝나면 fetch 를 부르지 않고 시간 초과 실패다", async () => {
-    let releaseCookies!: () => void;
-    const cookiesReady = new Promise<void>((r) => (releaseCookies = r));
-    const { deps, timers, requests } = makeDeps({
-      getCookie: async (name) => {
-        await cookiesReady;
-        return { "XSRF-TOKEN": "tok", sxSessionId: "sess" }[name];
-      },
-      fetch: async () => jsonRes(OK_DATA),
-    });
-    const pending = executeWingSearch("k", new AbortController().signal, deps);
+    const p = run(deps);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(timers[0].ms).toBe(20_000);
     timers[0].fn();
 
-    releaseCookies();
-    const out = await pending;
-    await new Promise((r) => setTimeout(r, 0));
-
-    expect(out).toMatchObject(TIMEOUT_FAILURE);
-    expect(requests).toHaveLength(0);
+    expect(await p).toMatchObject(TIMEOUT);
+    expect(requests[0].init.signal?.aborted).toBe(true);
   });
 
-  it("실행 중 큐 abort 경로에서도 마감 타이머를 해제한다", async () => {
-    const { deps, timers, requests } = makeDeps({ fetch: abortableFetch() });
-    const queue = new AbortController();
+  it("본문 읽기가 끝나지 않으면 시간 초과 실패다", async () => {
+    const { deps, timers } = makeDeps({
+      fetch: async () =>
+        ({
+          status: 200,
+          ok: true,
+          headers: new Headers({ "content-type": "application/json" }),
+          text: () => neverSettles<string>(),
+          body: null,
+        }) as unknown as Response,
+    });
 
-    const pending = executeWingSearch("k", queue.signal, deps);
-    await vi.waitFor(() => expect(requests).toHaveLength(1));
-    queue.abort();
-    await pending;
+    const p = run(deps);
+    await new Promise((r) => setTimeout(r, 0));
+    timers[0].fn();
 
-    expect(timers.every((t) => t.cleared)).toBe(true);
+    expect(await p).toMatchObject(TIMEOUT);
+  });
+
+  it("정상 종료하면 마감 타이머를 해제한다", async () => {
+    const { deps, timers } = makeDeps();
+
+    await run(deps);
+
+    expect(timers[0].cleared).toBe(true);
+  });
+
+  it("쿠키 없음으로 끝나도 마감 타이머를 해제한다", async () => {
+    const { deps, timers } = makeDeps({ cookies: {} });
+
+    await run(deps);
+
+    expect(timers[0].cleared).toBe(true);
   });
 });

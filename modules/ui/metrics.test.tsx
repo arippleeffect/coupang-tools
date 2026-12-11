@@ -55,6 +55,42 @@ describe("완료 상태 매출 렌더", () => {
   });
 });
 
+/** 라벨 글자로 지표 칸을 찾아 그 값 글자를 돌려준다. */
+function metricValue(html: string, label: string): string | undefined {
+  const root = document.createElement("div");
+  root.innerHTML = html;
+  const metric = Array.from(root.querySelectorAll(".metric")).find((el) =>
+    el.querySelector(".label")?.textContent?.trim().startsWith(label),
+  );
+  return metric?.querySelector(".value")?.textContent ?? undefined;
+}
+
+describe("완료 상태 값이 없는 지표", () => {
+  it("조회수가 없으면 조회수 칸에 「-」 를 표시한다", () => {
+    const product = completeProduct({ pv: undefined });
+
+    const html = renderToStaticMarkup(<Complete p={product} />);
+
+    expect(metricValue(html, "조회수")).toBe("-");
+  });
+
+  it("판매량이 없으면 판매량 칸에 「개」 없이 「-」 를 표시한다", () => {
+    const product = completeProduct({ sales: undefined });
+
+    const html = renderToStaticMarkup(<Complete p={product} />);
+
+    expect(metricValue(html, "판매량")).toBe("-");
+  });
+
+  it("값이 있으면 조회수 · 판매량을 그대로 표시한다", () => {
+    const product = completeProduct({ pv: 1234, sales: 56 });
+
+    const html = renderToStaticMarkup(<Complete p={product} />);
+
+    expect([metricValue(html, "조회수"), metricValue(html, "판매량")]).toEqual(["1,234", "56개"]);
+  });
+});
+
 describe("로딩 상태 표시", () => {
   it("재시도 회차가 없으면 기본 '로딩중' 을 표시한다", () => {
     const html = renderToStaticMarkup(<Loading />);

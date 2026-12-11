@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import type { PreMatchingSearchResponse } from "@/types";
 import { createWingQueue } from "@/modules/core/wing-queue";
+import { createWingExecutor } from "@/modules/core/wing-executor";
+import { createSessionBudget } from "@/modules/core/session-budget";
+import { isLoginRequiredError } from "@/modules/features/login/login-handler";
 import {
   createWingQueueHost,
   type WingQueueHostPort,
@@ -12,16 +14,19 @@ import {
   type WingClientMessage,
   type WingHostMessage,
   type WingOutcome,
+  type WingProxyResult,
   type WingQueueStatus,
 } from "@/modules/core/wing-queue-types";
 import {
   createWingQueueClient,
   type WingQueuePortLike,
 } from "./wing-queue-client";
+import { executeWingSearch } from "./wing-search";
+import { WING_PROXY_CONTRACT } from "@/modules/core/wing-proxy-contract";
 
 // 큐·포트 바인딩·클라이언트는 실제 인스턴스. 쿠팡윙 요청(실행기)과 확장 프로세스 경계(포트)만 대역이다.
 
-const DATA = { nextSearchPage: 0, result: [] } as unknown as PreMatchingSearchResponse;
+const DATA: WingProxyResult = { items: [] };
 const OK_OUTCOME: WingOutcome = { kind: "ok", data: DATA };
 const BLOCKED: WingOutcome = { kind: "blocked" };
 const OK_RESULT: QueueResult = { ok: true, data: DATA };
@@ -233,5 +238,109 @@ describe("막혀 재시도 중인 요청을 같은 키 새 요청이 이어받�
 
     expect(second.result).toEqual(OK_RESULT);
     expect(execute).toHaveBeenCalledTimes(baselineCalls);
+  });
+});
+
+describe("프록시 응답이 큐·실행기·클라이언트를 거쳐 끝나는 모양", () => {
+  const ITEMS = [{ pid: 1, iid: 2, sales28d: 3 }];
+  const proxyRes = (body: unknown, status: number) =>
+    new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+  /** 실제 프록시 클라이언트·실행기(래치·세션 한도)·큐를 묶고, 프록시 응답만 차례로 정해 둔다. */
+  function createProxySystem(responses: Array<() => Response>) {
+    const script = [...responses];
+    const proxyCalls: string[] = [];
+    const proxyRequests: Array<{ url: string; init: RequestInit | undefined }> = [];
+    const search = (key: string, signal: AbortSignal) =>
+      executeWingSearch(key, signal, {
+        supabaseUrl: "https://proj.supabase.co",
+        supabaseKey: "anon-key",
+        fetch: (async (url: string, init?: RequestInit) => {
+          proxyCalls.push(url);
+          proxyRequests.push({ url, init });
+          return (script.shift() ?? (() => proxyRes({ version: 1, items: ITEMS }, 200)))();
+        }) as unknown as typeof fetch,
+        getCookie: async (name) => `${name}-value`,
+        getLicense: async () => ({ system: "A", activationToken: "act" }),
+        getOrCreateDeviceId: async () => "device",
+        setTimer: (fn, ms) => setTimeout(fn, ms),
+        clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+      });
+    const execute = createWingExecutor({
+      budget: createSessionBudget({ limit: 100, windowMs: 60_000, cooldownMs: 35_000, now: () => Date.now() }),
+      search,
+      getTokenFingerprint: async () => "token-fp",
+      getSessionFingerprint: async () => "session-fp",
+      onLicenseBlocked: () => {},
+      onSessionExpired: () => {},
+      now: () => Date.now(),
+    });
+    return { client: createSystem(execute).addClient(), proxyCalls, proxyRequests };
+  }
+
+  /** 경계(fetch)로 나간 요청 하나가 프록시 계약 모양인지 본다. */
+  function expectProxyRequestShape(req: { url: string; init: RequestInit | undefined }) {
+    const init = req.init ?? {};
+    const headers = new Headers(init.headers);
+    const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    expect({
+      url: req.url,
+      method: init.method,
+      credentials: init.credentials,
+      authorization: headers.get("authorization"),
+      apikey: headers.get("apikey"),
+      contentType: headers.get("content-type"),
+      bodyKeys: Object.keys(body).sort(),
+      cookieKeys: Object.keys(body.cookies as object).sort(),
+    }).toEqual({
+      url: "https://proj.supabase.co/functions/v1/product-metrics",
+      method: "POST",
+      credentials: "omit",
+      authorization: "Bearer anon-key",
+      apikey: "anon-key",
+      contentType: "application/json",
+      bodyKeys: ["activationToken", "cookies", "deviceId", "keyword", "system"],
+      cookieKeys: [...WING_PROXY_CONTRACT.cookieNames].sort(),
+    });
+  }
+
+  it("SESSION_EXPIRED 는 프록시 1회 · 재요청 0회로 로그인 안내 실패가 된다", async () => {
+    const { client, proxyCalls, proxyRequests } = createProxySystem([() => proxyRes({ code: "SESSION_EXPIRED" }, 502)]);
+
+    const request = track(client.request(KEYWORD));
+    await advance(BACKOFF_MS[0] + BACKOFF_MS[1]);
+    proxyRequests.forEach(expectProxyRequestShape);
+
+    expect({ calls: proxyCalls.length, loginRequired: isLoginRequiredError(request.result) }).toEqual({
+      calls: 1,
+      loginRequired: true,
+    });
+  });
+
+  it("PROXY_RATE_LIMITED 는 막힘 대기 뒤 다시 보내 성공한다", async () => {
+    const { client, proxyCalls, proxyRequests } = createProxySystem([() => proxyRes({ code: "PROXY_RATE_LIMITED" }, 429)]);
+
+    const request = track(client.request(KEYWORD));
+    await advance(BACKOFF_MS[0] + 1);
+    expect(proxyRequests).toHaveLength(2);
+    proxyRequests.forEach(expectProxyRequestShape);
+
+    expect({ calls: proxyCalls.length, result: request.result }).toEqual({
+      calls: 2,
+      result: { ok: true, data: { items: ITEMS } },
+    });
+  });
+
+  it("UPSTREAM_ERROR 는 재요청 없이 일반 실패로 끝난다", async () => {
+    const { client, proxyCalls, proxyRequests } = createProxySystem([() => proxyRes({ code: "UPSTREAM_ERROR" }, 502)]);
+
+    const request = track(client.request(KEYWORD));
+    await advance(BACKOFF_MS[0] + BACKOFF_MS[1]);
+    proxyRequests.forEach(expectProxyRequestShape);
+
+    expect({ calls: proxyCalls.length, result: request.result }).toMatchObject({
+      calls: 1,
+      result: { ok: false, code: "PRE_MATCHING_SEARCH_FAILED" },
+    });
   });
 });

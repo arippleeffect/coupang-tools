@@ -7,45 +7,10 @@ export enum MESSAGE_TYPE {
   LICENSE_DEACTIVATE = "LICENSE_DEACTIVATE",
   LICENSE_VALIDATE = "LICENSE_VALIDATE",
   LICENSE_INVALID = "LICENSE_INVALID",
-  /** 쿠팡윙 계정이 카탈로그 매칭(상품 검색) 제한 상태라 지표보기를 시작하지 않는다. */
-  SEARCH_RESTRICTED = "SEARCH_RESTRICTED",
 }
 
-export type PreMatchingSearchResponse = {
-  nextSearchPage: number;
-  result: {
-    attributeTypes: string | null;
-    brandName: string | null;
-    categoryId: number;
-    deliveryMethod: string;
-    displayCategoryInfo: {
-      categoryHierarchy: string;
-      leafCategoryCode: number;
-      rootCategoryCode: number;
-    }[];
-    imagePath: string;
-    itemCountOfProduct: number;
-    itemId: number;
-    itemName: string;
-    manufacture: string;
-    matchType: string | null;
-    matchingResultId: null;
-    productId: number;
-    productName: string;
-    pvLast28Day: number;
-    rating: number;
-    ratingCount: number;
-    salePrice: number;
-    salesLast28d: number;
-    sponsored: null;
-    vendorItemId: number;
-  }[];
-  hasNext: true;
-};
-
-export enum COUPANG_COOKIE_KEY {
-  XSRF_TOKEN = "XSRF-TOKEN",
-}
+/** wing-proxy 검색 결과 항목(프록시 자체 이름). 공유 계약에서 가져온다. */
+export type { WingProxyItem } from "@/modules/core/wing-proxy-contract";
 
 export type MessageResponse<T> = {
   ok: boolean;
@@ -144,10 +109,11 @@ export type PriceComparison = {
   options: OptionPrice[];
 };
 
+// 프록시 응답에서 값이 없는 칸은 undefined 로 온다.
 type ProductData = {
-  brandName: string;
-  pv: number;
-  sales: number;
+  brandName?: string;
+  pv?: number;
+  sales?: number;
   totalSales?: number;
   rate: string;
   priceValidation?: PriceValidationResult;
@@ -164,34 +130,6 @@ export type ProductState = {
   data?: ProductData;
   // 429 재시도 대기 중 로딩 카드에 "재시도 중 (n/10)" 표시용 회차 (1..maxRetries)
   retryAttempt?: number;
-};
-
-export type CoupangProduct = {
-  productId: number;
-  productName: string;
-  brandName: string;
-  itemId: number;
-  itemName: string;
-  displayCategoryInfo: {
-    leafCategoryCode: number;
-    rootCategoryCode: number;
-    categoryHierarchy: string;
-  }[];
-  manufacture: string;
-  categoryId: number;
-  itemCountOfProduct: number;
-  imagePath: string;
-  matchType: string | null;
-  salePrice: number;
-  vendorItemId: number;
-  ratingCount: number;
-  rating: number;
-  sponsored: string | null;
-  matchingResultId: string | null;
-  pvLast28Day: number;
-  salesLast28d: number;
-  deliveryMethod: string;
-  attributeTypes: string | null;
 };
 
 export type LicenseStatus = "ACTIVE" | "INACTIVE" | "EXPIRED" | "INVALID" | "SUSPENDED";

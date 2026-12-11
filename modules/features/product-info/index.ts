@@ -20,7 +20,6 @@ import { ensureHelloStyle } from "./styles";
 import { SELECTORS } from "@/modules/constants/selectors";
 import { isLoginRequiredError } from "@/modules/features/login/login-handler";
 import { showErrorToast } from "./toast-error";
-import { SEARCH_RESTRICTED_TITLE } from "@/modules/core/wing-queue-types";
 import { validateLicenseOnAction } from "@/modules/core/license-validator";
 import { validateOptionPrices } from "@/modules/features/price-validation";
 import { getInPageOptionPrices } from "@/modules/features/option-price/in-page-source";
@@ -143,16 +142,16 @@ export async function fetchAndInjectProductInfo(pid: string) {
     // B 가격 × A 판매량 = 재무 수치 오표시)
     if (!requestToken.isLatest(token)) return;
 
-    const rateText = calculateRate(matched.pvLast28Day, matched.salesLast28d);
+    const rateText = calculateRate(matched.views28d, matched.sales28d);
 
     // 상세 매출을 __next_f couponPrice 기반으로 1차 렌더 전에 동기 결정
     // (options 0개 / soft-nav pid 불일치 / couponPrice 상이 → 숨김 → '-')
-    // 옵션 스코핑 기준을 이 요청의 상품(matched.productId)으로 고정해
-    // salesLast28d(matched) 와 옵션 가격을 동일 상품으로 맞춘다.
-    // (pid 는 itemId 일 수 있어 addToCartUrl productId 스코핑과 형식이 어긋남)
-    const currentPid = String(matched.productId);
+    // 옵션 스코핑 기준을 이 요청의 상품(matched.pid)으로 고정해
+    // 판매량(matched.sales28d) 과 옵션 가격을 동일 상품으로 맞춘다.
+    // (인자 pid 는 itemId 일 수 있어 addToCartUrl productId 스코핑과 형식이 어긋남)
+    const currentPid = String(matched.pid);
     const options = getInPageOptionPrices(currentPid);
-    const decision = decideDetailRevenue(options, matched.salesLast28d, false);
+    const decision = decideDetailRevenue(options, matched.sales28d, false);
     const revenueHidden = decision.hidden;
     const totalSalesValue = revenueHidden
       ? undefined
@@ -161,10 +160,10 @@ export async function fetchAndInjectProductInfo(pid: string) {
     // 먼저 기본 지표 렌더링
     injectProductInfoAfterHeader({
       productId: String(pid),
-      itemId: matched.itemId,
-      brandName: matched?.brandName,
-      pvLast28Day: matched?.pvLast28Day,
-      salesLast28d: matched?.salesLast28d,
+      itemId: matched.iid,
+      brand: matched.brand,
+      views28d: matched.views28d,
+      sales28d: matched.sales28d,
       rateText,
       revenueHidden,
       revenueHiddenReason: decision.reason,
@@ -174,8 +173,8 @@ export async function fetchAndInjectProductInfo(pid: string) {
     // 비동기로 가격 검증 수행 (실패해도 기존 지표 유지)
     const productId = getProductIdFromPath();
     const vendorItemId = getVendorItemIdFromUrl();
-    if (productId && vendorItemId && typeof matched.salePrice === "number") {
-      validateOptionPrices(productId, vendorItemId, matched.salePrice).then(
+    if (productId && vendorItemId && typeof matched.price === "number") {
+      validateOptionPrices(productId, vendorItemId, matched.price).then(
         (priceValidation) => {
           // 검증 대기 중 soft-nav 로 다른 상품 요청이 시작됐으면 스테일 → 재렌더 금지
           if (!requestToken.isLatest(token)) return;
@@ -184,14 +183,14 @@ export async function fetchAndInjectProductInfo(pid: string) {
           const finalDecision = decideDetailRevenueWithSources(
             options,
             priceValidation?.options ?? null,
-            matched.salesLast28d,
+            matched.sales28d,
           );
           injectProductInfoAfterHeader({
             productId: String(pid),
-            itemId: matched.itemId,
-            brandName: matched?.brandName,
-            pvLast28Day: matched?.pvLast28Day,
-            salesLast28d: matched?.salesLast28d,
+            itemId: matched.iid,
+            brand: matched.brand,
+            views28d: matched.views28d,
+            sales28d: matched.sales28d,
             rateText,
             revenueHidden: finalDecision.hidden,
             revenueHiddenReason: finalDecision.reason,
@@ -221,10 +220,6 @@ export async function fetchAndInjectProductInfo(pid: string) {
     setupRetryHandler(pid);
     // 중지·연결 끊김은 토스트 없이 실패 배너와 재시도 버튼만 보여 준다.
     if (e.code === "CANCELLED" || e.code === "QUEUE_DISCONNECTED") return;
-    if (e.code === "SEARCH_RESTRICTED") {
-      showErrorToast(e.message, SEARCH_RESTRICTED_TITLE);
-      return;
-    }
     showErrorToast(
       e.message || e.error || "상품 정보를 불러오는 중 오류가 발생했습니다",
     );

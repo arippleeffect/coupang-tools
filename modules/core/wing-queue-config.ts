@@ -34,13 +34,3 @@ export const WING_SESSION_LIMIT = 10;
 export const WING_SESSION_WINDOW_MS = 60_000;
 /** 429 를 받으면 세션 한도를 이만큼 잠근다. 실측 회복 30~31초 + 여유. */
 export const WING_SESSION_COOLDOWN_MS = 35_000;
-/**
- * 카탈로그 매칭 제한 확인 결과를 같은 로그인 세션에서 다시 쓰는 시간.
- * 제한은 7일 단위라 10분 동안은 새로 묻지 않는다.
- */
-export const RESTRICTION_CHECK_TTL_MS = 600_000;
-/**
- * 제한 확인 요청 마감. 검색 실행기 마감(FETCH_TIMEOUT_MS)과 합쳐도
- * 큐 실행 감시(EXECUTE_TIMEOUT_MS) 안에 들어와야 한다.
- */
-export const RESTRICTION_CHECK_TIMEOUT_MS = 3_000;

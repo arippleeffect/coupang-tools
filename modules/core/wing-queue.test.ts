@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PreMatchingSearchResponse } from "@/types";
 import { createWingQueue, type WingQueueListener } from "./wing-queue";
 import {
+  markInstantOutcome,
   timeoutFailure,
   WING_MESSAGES,
   wingFailure,
   type QueueResult,
   type WingOutcome,
+  type WingProxyResult,
 } from "./wing-queue-types";
 
 /** 가짜 실행기가 결과를 돌려주기까지 걸리는 기본 시간 */
@@ -19,8 +20,7 @@ type Step = {
   latency?: number;
 };
 
-const dataOf = (n: number) =>
-  ({ nextSearchPage: n, result: [] }) as unknown as PreMatchingSearchResponse;
+const dataOf = (n: number): WingProxyResult => ({ items: [{ pid: n, iid: n }] });
 const okStep = (n = 0): Step => ({ outcome: { kind: "ok", data: dataOf(n) } });
 const okResult = (n = 0): QueueResult => ({ ok: true, data: dataOf(n) });
 const BLOCKED: Step = { outcome: { kind: "blocked" } };
@@ -150,6 +150,24 @@ describe("쿠팡윙 요청 큐", () => {
         ["b", 300],
         ["c", 600],
       ]);
+    });
+  });
+
+  describe("기준 1-1b — 요청 없이 끝난 결과는 간격을 만들지 않는다", () => {
+    it("즉시 결과(래치 단락) 뒤의 다음 요청은 간격 없이 바로 처리한다", async () => {
+      const instant: Step = {
+        outcome: markInstantOutcome({ kind: "error", failure: SEARCH_FAILED }),
+        latency: 0,
+      };
+      const h = createHarness([], instant, undefined, 6_000);
+      h.queue.enqueue("A", "a1", "a", recorder().listener);
+      h.queue.enqueue("A", "a2", "b", recorder().listener);
+      h.queue.enqueue("A", "a3", "c", recorder().listener);
+
+      await vi.advanceTimersByTimeAsync(100);
+
+      // 간격(6000ms)을 두지 않으므로 100ms 안에 세 요청이 모두 나간다.
+      expect(h.sent().map(([key]) => key)).toEqual(["a", "b", "c"]);
     });
   });
 
@@ -816,6 +834,79 @@ describe("쿠팡윙 요청 큐", () => {
       await vi.advanceTimersByTimeAsync(30_000);
 
       expect(h.calls.map((c) => c.key)).toEqual(["a", "a", "b", "c"]);
+    });
+  });
+  describe("기준 17 — 세션 · 라이선스 전환(resetGeneration)", () => {
+    it("전환 뒤 같은 키워드 새 요청은 옛 진행 항목에 합쳐지지 않고 실행기를 다시 부른다", async () => {
+      const h = createHarness([okStep(1), okStep(2)]);
+      const recB = recorder();
+      await actThenWait(() => h.queue.enqueue("A", "a1", "k", recorder().listener), 10);
+      h.queue.resetGeneration();
+
+      await actThenWait(() => h.queue.enqueue("B", "b1", "k", recB.listener), 5_000);
+
+      expect({ sent: h.calls.map((c) => c.key), results: recB.results }).toEqual({
+        sent: ["k", "k"],
+        results: [okResult(2)],
+      });
+    });
+
+    it("옛 진행 항목은 abort 되고 옛 진행 · 대기 항목의 대기자는 모두 CANCELLED 를 받는다", async () => {
+      const h = createHarness();
+      const recA = recorder();
+      const recB = recorder();
+      h.queue.enqueue("A", "a1", "a", recA.listener);
+      h.queue.enqueue("B", "b1", "b", recB.listener);
+      await vi.advanceTimersByTimeAsync(10);
+
+      await actThenWait(() => h.queue.resetGeneration(), 5_000);
+
+      expect({
+        aborted: h.calls[0].signal.aborted,
+        a: recA.results,
+        b: recB.results,
+        sent: h.calls.map((c) => c.key),
+      }).toEqual({ aborted: true, a: [CANCELLED], b: [CANCELLED], sent: ["a"] });
+    });
+
+    it("옛 진행 항목이 늦게 성공해도 캐시에 남기지 않아 같은 키 요청은 실행기를 다시 부른다", async () => {
+      const h = createHarness([okStep(1), okStep(2)]);
+      const rec = recorder();
+      await actThenWait(() => h.queue.enqueue("A", "a1", "k", recorder().listener), 10);
+      await actThenWait(() => h.queue.resetGeneration(), 5_000);
+
+      await actThenWait(() => h.queue.enqueue("A", "a2", "k", rec.listener), 5_000);
+
+      expect({ calls: h.calls.length, results: rec.results }).toEqual({ calls: 2, results: [okResult(2)] });
+    });
+  });
+
+  describe("기준 18 — 캐시 비우기(clearCache)", () => {
+    it("보관한 성공 결과를 버려 같은 키 요청은 실행기를 다시 부른다", async () => {
+      const h = createHarness([okStep(1), okStep(2)]);
+      const rec = recorder();
+      await actThenWait(() => h.queue.enqueue("A", "a1", "k", recorder().listener), 5_000);
+      h.queue.clearCache();
+
+      await actThenWait(() => h.queue.enqueue("A", "a2", "k", rec.listener), 5_000);
+
+      expect({ calls: h.calls.length, results: rec.results }).toEqual({ calls: 2, results: [okResult(2)] });
+    });
+
+    it("진행 중 항목은 끊지 않고 그 결과를 대기자에게 전하되 캐시에 남기지 않는다", async () => {
+      const h = createHarness([okStep(1), okStep(2)]);
+      const recA = recorder();
+      const recB = recorder();
+      await actThenWait(() => h.queue.enqueue("A", "a1", "k", recA.listener), 10);
+      await actThenWait(() => h.queue.clearCache(), 5_000);
+
+      await actThenWait(() => h.queue.enqueue("B", "b1", "k", recB.listener), 5_000);
+
+      expect({
+        aborted: h.calls[0].signal.aborted,
+        a: recA.results,
+        b: recB.results,
+      }).toEqual({ aborted: false, a: [okResult(1)], b: [okResult(2)] });
     });
   });
 });

@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PreMatchingSearchResponse } from "@/types";
 import { createWingQueue, type WingQueue, type WingQueueListener } from "./wing-queue";
 import {
   bindWingQueuePort,
@@ -13,14 +12,15 @@ import {
   type WingClientMessage,
   type WingHostMessage,
   type WingOutcome,
+  type WingProxyResult,
 } from "./wing-queue-types";
 
 /** 가짜 실행기가 결과를 돌려주기까지 걸리는 시간 */
 const LATENCY = 100;
 const EPOCH = "epoch-1";
 
-const dataOf = (key: string) =>
-  ({ nextSearchPage: 0, result: [], key }) as unknown as PreMatchingSearchResponse;
+// 결과가 어느 키의 것인지 구분하려고 항목 brand 칸에 키를 싣는다.
+const dataOf = (key: string): WingProxyResult => ({ items: [{ pid: 0, iid: 0, brand: key }] });
 const okResult = (clientReqId: string, key: string): WingHostMessage => ({
   type: "RESULT",
   clientReqId,
@@ -129,6 +129,8 @@ function createLeakyQueue() {
       return () => {};
     },
     subscribeWorkState: () => () => {},
+    clearCache: () => {},
+    resetGeneration: () => {},
   };
   return {
     queue,

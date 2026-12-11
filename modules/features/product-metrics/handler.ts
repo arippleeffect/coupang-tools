@@ -14,7 +14,7 @@ import { renderProductBox, initMetricsStyle } from "./renderer";
 import { showLoginToast } from "@/modules/features/login/login-handler";
 import { toCardFailure } from "./failure";
 import type { ListRunController } from "./list-run";
-import type { CoupangProduct, ProductState } from "@/types";
+import type { ProductState, WingProxyItem } from "@/types";
 
 type RenderErrorToast = (ctx: any, message: string, code?: string) => Promise<void>;
 
@@ -27,17 +27,17 @@ function loadingState(product: ProductState, retryAttempt?: number): ProductStat
   return { ...product, status: "LOADING", retryAttempt, data: undefined };
 }
 
-function completeState(product: ProductState, matched: CoupangProduct): ProductState {
+function completeState(product: ProductState, matched: WingProxyItem): ProductState {
   return {
     ...product,
     status: "COMPLETE",
     retryAttempt: undefined,
     data: {
-      brandName: matched.brandName,
-      pv: matched.pvLast28Day,
-      sales: matched.salesLast28d,
-      totalSales: calculateTotalSales(matched.salesLast28d, product.listCardPrice),
-      rate: calculateRate(matched.pvLast28Day, matched.salesLast28d),
+      brandName: matched.brand,
+      pv: matched.views28d,
+      sales: matched.sales28d,
+      totalSales: calculateTotalSales(matched.sales28d, product.listCardPrice),
+      rate: calculateRate(matched.views28d, matched.sales28d),
     },
   };
 }
@@ -96,8 +96,8 @@ export async function handleViewProductMetrics(
     products.forEach((product) => {
       const matched = result.find(
         (r) =>
-          String(r.productId) === String(product.productId) &&
-          String(r.itemId) === String(product.itemId),
+          String(r.pid) === String(product.productId) &&
+          String(r.iid) === String(product.itemId),
       );
 
       if (!matched) {
@@ -114,8 +114,8 @@ export async function handleViewProductMetrics(
       .getState()
       .filter((item) => item.status === "FAIL" || item.status === undefined);
 
-    // 카탈로그 매칭 제한은 카드마다 같은 이유라 이번 실행에서 한 번만 알린다.
-    let restrictionNotified = false;
+    // 라이선스 확인 실패는 카드마다 같은 이유라 이번 실행에서 한 번만 알린다.
+    let licenseNotified = false;
 
     // 큐가 하나씩 보내므로 실제 네트워크 동시성은 늘지 않는다.
     await Promise.allSettled(
@@ -144,8 +144,8 @@ export async function handleViewProductMetrics(
             status: failure === "EMPTY" ? "EMPTY" : "FAIL",
             retryAttempt: undefined,
           });
-          if (err?.code === "SEARCH_RESTRICTED" && !restrictionNotified && runs.isCurrent(generation)) {
-            restrictionNotified = true;
+          if (err?.code === "LICENSE_INVALID" && !licenseNotified && runs.isCurrent(generation)) {
+            licenseNotified = true;
             await renderErrorToast(ctx, err.message, err.code);
           }
         }

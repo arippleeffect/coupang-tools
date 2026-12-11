@@ -10,12 +10,12 @@ vi.mock("@/modules/api/wing-queue-client", () => ({
 
 const request = vi.mocked(wingQueueClient.request);
 
-function product(itemId: number, productId: number) {
-  return { itemId, productId, brandName: "브랜드", pvLast28Day: 10, salesLast28d: 2 };
+function product(iid: number, pid: number) {
+  return { iid, pid, brand: "브랜드", views28d: 10, sales28d: 2 };
 }
 
-function okResult(result: unknown[]) {
-  return { ok: true as const, data: { result } as any };
+function okResult(items: ReturnType<typeof product>[]) {
+  return { ok: true as const, data: { items } };
 }
 
 beforeEach(() => {
@@ -47,7 +47,7 @@ describe("큐 실패 결과 전파", () => {
 });
 
 describe("단일 상품 매칭", () => {
-  it("결과에 같은 itemId 가 없고 productId 도 없으면 EMPTY 를 던진다", async () => {
+  it("결과에 같은 옵션 ID(iid)도 상품 ID(pid)도 없으면 EMPTY 를 던진다", async () => {
     request.mockResolvedValue(okResult([product(999, 888)]));
 
     const result = fetchSingleProduct("123");
@@ -55,20 +55,28 @@ describe("단일 상품 매칭", () => {
     await expect(result).rejects.toMatchObject({ code: "EMPTY" });
   });
 
-  it("결과에 같은 itemId 가 있으면 그 상품을 돌려준다", async () => {
+  it("결과에 같은 옵션 ID(iid)가 있으면 그 상품을 돌려준다", async () => {
     request.mockResolvedValue(okResult([product(1, 50), product(123, 51)]));
 
     const result = await fetchSingleProduct("123");
 
-    expect(result).toMatchObject({ itemId: 123, productId: 51 });
+    expect(result).toMatchObject({ iid: 123, pid: 51 });
   });
 
-  it("itemId 가 없어도 같은 productId 가 있으면 그 상품을 돌려준다", async () => {
+  it("옵션 ID(iid)가 없어도 같은 상품 ID(pid)가 있으면 그 상품을 돌려준다", async () => {
     request.mockResolvedValue(okResult([product(1, 777)]));
 
     const result = await fetchSingleProduct("777");
 
-    expect(result).toMatchObject({ productId: 777 });
+    expect(result).toMatchObject({ pid: 777 });
+  });
+
+  it("앞 항목의 상품 ID(pid)와 뒤 항목의 옵션 ID(iid)가 같으면 옵션 ID 쪽을 고른다", async () => {
+    request.mockResolvedValue(okResult([product(5, 123), product(123, 9)]));
+
+    const result = await fetchSingleProduct("123");
+
+    expect(result).toMatchObject({ iid: 123, pid: 9 });
   });
 });
 

@@ -1,5 +1,4 @@
 import {
-  COUPANG_COOKIE_KEY,
   MESSAGE_TYPE,
   LicenseActivateResponse,
   LicenseInfo,
@@ -16,20 +15,26 @@ import { getOrCreateDeviceId } from "@/modules/core/device-id";
 import { createWingQueue } from "@/modules/core/wing-queue";
 import { createWingQueueHost } from "@/modules/core/wing-queue-port";
 import { executeWingSearch } from "@/modules/api/wing-search";
-import { fetchSearchRestriction } from "@/modules/api/wing-restriction";
 import {
-  RESTRICTION_CHECK_TTL_MS,
   WING_BUDGET_SEND_INTERVAL_MS,
   WING_SESSION_COOLDOWN_MS,
   WING_SESSION_LIMIT,
   WING_SESSION_WINDOW_MS,
 } from "@/modules/core/wing-queue-config";
 import { createSessionBudget } from "@/modules/core/session-budget";
-import { createRestrictionGate } from "@/modules/core/restriction-gate";
-import { createGatedWingExecutor } from "@/modules/core/wing-executor";
+import { createWingExecutor } from "@/modules/core/wing-executor";
+import { SUPABASE_KEY, SUPABASE_URL } from "@/modules/core/supabase-config";
+import {
+  buildViewMetricsMessage,
+  createExecutorCallbacks,
+  fingerprint,
+  readSessionFingerprint,
+  registerBackgroundListeners,
+} from "@/modules/core/background-listeners";
 
-const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_KEY;
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
+/** 쿠팡윙 쿠키 값 읽기. 값은 background 안에서만 쓰고 content script 로 보내지 않는다. */
+const getWingCookie = async (name: string) =>
+  (await browser.cookies.get({ name, url: "https://wing.coupang.com" }))?.value;
 
 // 동일 페이지 내 반복 호출 방지용 짧은 캐시 (30초)
 const VALIDATION_CACHE_TTL = 30_000;
@@ -129,21 +134,20 @@ export default defineBackground(() => {
     cooldownMs: WING_SESSION_COOLDOWN_MS,
     now: Date.now,
   });
-  // 카탈로그 매칭 제한(비정상 상품 등록 감지 → 7일) 확인. 결과는 로그인 세션별로 10분 다시 쓴다.
-  const restrictionGate = createRestrictionGate({
-    check: () => fetchSearchRestriction(),
-    getSessionKey: async () =>
-      (await browser.cookies.get({ name: "sxSessionId", url: "https://wing.coupang.com" }))?.value,
+  const wingExecutor = createWingExecutor({
+    budget: sessionBudget,
+    search: executeWingSearch,
+    getTokenFingerprint: async () => fingerprint((await getLicense())?.activationToken),
+    getSessionFingerprint: () => readSessionFingerprint(getWingCookie),
+    // 큐는 아래에서 만든다 — 콜백이 불릴 때(실행 중)는 이미 있다.
+    ...createExecutorCallbacks({
+      queue: { clearCache: () => wingQueue.clearCache() },
+      invalidateValidationCache,
+    }),
     now: Date.now,
-    ttlMs: RESTRICTION_CHECK_TTL_MS,
   });
   const wingQueue = createWingQueue({
-    // 상세 자동 조회 · 재시도 버튼 · 목록 지표보기의 검색이 모두 여기서 제한 확인을 거친다.
-    execute: createGatedWingExecutor({
-      isRestricted: () => restrictionGate.isRestricted(),
-      budget: sessionBudget,
-      search: executeWingSearch,
-    }),
+    execute: wingExecutor,
     nextSendAt: () => sessionBudget.nextAvailableAt(),
     sendIntervalMs: WING_BUDGET_SEND_INTERVAL_MS,
     now: Date.now,
@@ -171,11 +175,14 @@ export default defineBackground(() => {
   // Initialize context menus only if license is valid
   initializeContextMenus();
 
-  // Re-initialize context menus when license status changes
-  browser.storage.onChanged.addListener(async (changes, areaName) => {
-    if (areaName === "local" && changes.ct_license) {
-      await initializeContextMenus();
-    }
+  // 쿠팡윙 세션 · 저장 라이선스가 바뀌면 큐 세대 · 래치 · 메뉴에 알린다.
+  registerBackgroundListeners({
+    cookies: browser.cookies,
+    storage: browser.storage,
+    queue: wingQueue,
+    executor: wingExecutor,
+    getSessionFingerprint: () => readSessionFingerprint(getWingCookie),
+    onLicenseChanged: initializeContextMenus,
   });
 
   async function initializeContextMenus() {
@@ -236,26 +243,8 @@ export default defineBackground(() => {
       }
 
       try {
-        const token = await browser.cookies.get({
-          name: COUPANG_COOKIE_KEY.XSRF_TOKEN,
-          url: "https://wing.coupang.com",
-        });
-        const sessionCookie = await browser.cookies.get({
-          name: "sxSessionId",
-          url: "https://wing.coupang.com",
-        });
-
-        // 목록 카드를 그리기 전에 한 번 확인한다. 큐에 들어갈 카드별 검색은 같은 결과를 다시 쓴다.
-        if (token && sessionCookie && (await restrictionGate.isRestricted())) {
-          await browser.tabs.sendMessage(tab.id, { type: MESSAGE_TYPE.SEARCH_RESTRICTED });
-          return;
-        }
-
-        const message = {
-          type: MESSAGE_TYPE.VIEW_PRODUCT_METRICS,
-          tab: tab.id,
-          token: sessionCookie ? token : null,
-        };
+        // 쿠키 값은 보내지 않고 세션이 있는지만 보낸다.
+        const message = await buildViewMetricsMessage(tab.id, getWingCookie);
 
         await browser.tabs.sendMessage(tab.id, message);
       } catch (err: any) {

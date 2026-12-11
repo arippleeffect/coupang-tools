@@ -15,7 +15,9 @@ import {
 import { fetchSingleProduct } from "@/modules/api/client";
 import { validateLicenseOnAction } from "@/modules/core/license-validator";
 import { showErrorToast } from "./toast-error";
-import { WING_MESSAGES } from "@/modules/core/wing-queue-types";
+import { getInPageOptionPrices } from "@/modules/features/option-price/in-page-source";
+import { validateOptionPrices } from "@/modules/features/price-validation";
+import type { WingProxyItem } from "@/types";
 
 // 큐 요청·라이선스 확인(background 경계)과 배너 주입·오류 토스트·페이지 옵션가 소스만 대역으로 둔다.
 vi.mock("@/modules/api/client", async (importOriginal) => ({
@@ -26,6 +28,9 @@ vi.mock("./injector");
 vi.mock("./toast-error", () => ({ showErrorToast: vi.fn() }));
 vi.mock("@/modules/features/option-price/in-page-source", () => ({
   getInPageOptionPrices: vi.fn(() => []),
+}));
+vi.mock("@/modules/features/price-validation", () => ({
+  validateOptionPrices: vi.fn(async () => null),
 }));
 vi.mock("@/modules/core/license-validator", () => ({
   validateLicenseOnAction: vi.fn(),
@@ -46,8 +51,8 @@ type Pending = {
 let pending: Pending[];
 let windowListeners: Array<[string, EventListenerOrEventListenerObject]>;
 
-function product() {
-  return { itemId: 11, productId: 1, brandName: "브랜드", pvLast28Day: 100, salesLast28d: 10 };
+function product(overrides: Partial<WingProxyItem> = {}): WingProxyItem {
+  return { iid: 11, pid: 1, brand: "브랜드", views28d: 100, sales28d: 10, ...overrides };
 }
 
 /** 접근 가능한 이름으로 버튼을 찾는다(role=button + 텍스트). */
@@ -135,6 +140,71 @@ describe("상세 요청 이어받기", () => {
 
     expect(injectProductInfoAfterHeader).toHaveBeenCalledTimes(1);
   });
+
+  it("상세 지표에는 브랜드 · 조회수 · 판매량 · 전환율 · 매출이 그대로 보인다", async () => {
+    vi.mocked(getInPageOptionPrices).mockReturnValueOnce([
+      { itemId: 1, vendorItemId: 2, salePrice: 1000, couponPrice: 900, soldOut: false },
+    ]);
+    void fetchAndInjectProductInfo("A");
+
+    pending[0].resolve(product());
+    await flush();
+
+    expect(vi.mocked(injectProductInfoAfterHeader).mock.calls[0][0]).toMatchObject({
+      itemId: 11,
+      brand: "브랜드",
+      views28d: 100,
+      sales28d: 10,
+      rateText: "10.00%",
+      revenueHidden: false,
+      totalSales: "9,000원",
+    });
+  });
+
+  it("상품 화면이고 응답에 가격(price)이 있으면 그 가격으로 옵션가 검증을 요청한다", async () => {
+    history.replaceState({}, "", "/vp/products/1?vendorItemId=77");
+    void fetchAndInjectProductInfo("A");
+
+    pending[0].resolve(product({ price: 12_300 }));
+    await flush();
+
+    expect(vi.mocked(validateOptionPrices).mock.calls).toEqual([["1", "77", 12_300]]);
+  });
+
+  it("응답에 가격(price)이 없으면 옵션가 검증을 요청하지 않는다", async () => {
+    history.replaceState({}, "", "/vp/products/1?vendorItemId=77");
+    void fetchAndInjectProductInfo("A");
+
+    pending[0].resolve(product());
+    await flush();
+
+    expect(validateOptionPrices).not.toHaveBeenCalled();
+  });
+
+  it("조회수(views28d)가 없으면 전환율은 「-」 다", async () => {
+    void fetchAndInjectProductInfo("A");
+
+    pending[0].resolve(product({ views28d: undefined }));
+    await flush();
+
+    expect(vi.mocked(injectProductInfoAfterHeader).mock.calls[0][0]).toMatchObject({ rateText: "-" });
+  });
+
+  it("판매량(sales28d)이 없으면 매출을 숨기고 사유는 데이터 없음(NO_DATA)이다", async () => {
+    vi.mocked(getInPageOptionPrices).mockReturnValueOnce([
+      { itemId: 1, vendorItemId: 2, salePrice: 1000, couponPrice: 900, soldOut: false },
+    ]);
+    void fetchAndInjectProductInfo("A");
+
+    pending[0].resolve(product({ sales28d: undefined }));
+    await flush();
+
+    expect(vi.mocked(injectProductInfoAfterHeader).mock.calls[0][0]).toMatchObject({
+      revenueHidden: true,
+      revenueHiddenReason: "NO_DATA",
+      totalSales: undefined,
+    });
+  });
 });
 
 describe("상세 요청 재시도 회차", () => {
@@ -214,19 +284,15 @@ describe("상세 요청 실패 표시", () => {
     expect(errorToast).toHaveBeenCalledTimes(1);
   });
 
-  it("상품 검색이 제한된 계정이면 로그인 안내 대신 실패 배너와 제한 안내 토스트를 띄운다", async () => {
+  it("라이선스 확인 실패로 끝나면 라이선스 안내 토스트를 한 번 띄우고 로그인 배너는 보이지 않는다", async () => {
     void fetchAndInjectProductInfo("A");
 
-    pending[0].reject({
-      ok: false,
-      code: "SEARCH_RESTRICTED",
-      message: WING_MESSAGES.SEARCH_RESTRICTED,
-    });
+    pending[0].reject({ ok: false, code: "LICENSE_INVALID", message: "라이선스 확인이 필요합니다. 다시 인증해 주세요." });
     await flush();
 
-    expect(injectLoginRequiredProductInfo).not.toHaveBeenCalled();
     expect(injectFailProductInfo).toHaveBeenCalledWith("A");
-    expect(errorToast).toHaveBeenCalledWith(WING_MESSAGES.SEARCH_RESTRICTED, "지표를 볼 수 없는 계정");
+    expect(errorToast.mock.calls).toEqual([["라이선스 확인이 필요합니다. 다시 인증해 주세요."]]);
+    expect(injectLoginRequiredProductInfo).not.toHaveBeenCalled();
   });
 
   it("쿠팡윙 로그인이 없으면 로그인 필요 배너를 보여 준다", async () => {

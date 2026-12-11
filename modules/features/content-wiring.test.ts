@@ -76,7 +76,7 @@ describe("목록 페이지 content 배선", () => {
     const { store, runs, deps } = setup();
     wireMetricsContent(deps);
     const run = runs.start();
-    fetchSingle.mockResolvedValue({ itemId: 11, productId: 1, pvLast28Day: 1, salesLast28d: 1 } as any);
+    fetchSingle.mockResolvedValue({ iid: 11, pid: 1, views28d: 1, sales28d: 1 });
     store.setProducts([card]);
     const onRetry = deps.renderProductBox.mock.calls.at(-1)![1] as (e: any) => Promise<void>;
 
@@ -124,7 +124,7 @@ describe("목록 페이지 content 배선", () => {
     const { store, runs, deps } = setup();
     const { onMessage } = wireMetricsContent(deps);
 
-    await onMessage({ type: MESSAGE_TYPE.VIEW_PRODUCT_METRICS, token: { value: "t" } });
+    await onMessage({ type: MESSAGE_TYPE.VIEW_PRODUCT_METRICS, hasSession: true });
 
     expect(deps.handleViewProductMetrics).toHaveBeenCalledWith(
       store,
@@ -163,26 +163,21 @@ describe("목록 페이지 content 배선", () => {
     );
   });
 
-  it("카탈로그 매칭 제한 알림을 받으면 제한 안내 토스트만 띄우고 지표보기는 시작하지 않는다", async () => {
+  it("예전 제한 안내 메시지(SEARCH_RESTRICTED)를 받아도 제한 안내 토스트·지표보기를 하지 않는다", async () => {
     const { deps } = setup();
     const { onMessage } = wireMetricsContent(deps);
 
-    await onMessage({ type: MESSAGE_TYPE.SEARCH_RESTRICTED });
+    await onMessage({ type: "SEARCH_RESTRICTED", hasSession: true } as any);
 
-    expect(deps.renderErrorToast).toHaveBeenCalledWith(
-      deps.ctx,
-      expect.stringContaining("상품 검색을 일시 제한"),
-      "SEARCH_RESTRICTED",
-    );
+    expect(deps.renderErrorToast).not.toHaveBeenCalled();
     expect(deps.handleViewProductMetrics).not.toHaveBeenCalled();
-    expect(loginToast).not.toHaveBeenCalled();
   });
 
-  it("쿠팡윙 토큰 없이 지표보기 요청을 받으면 로그인 안내를 띄우고 지표보기를 시작하지 않는다", async () => {
+  it("쿠팡윙 세션 없이(hasSession: false) 지표보기 요청을 받으면 로그인 안내를 띄우고 지표보기를 시작하지 않는다", async () => {
     const { deps } = setup();
     const { onMessage } = wireMetricsContent(deps);
 
-    await onMessage({ type: MESSAGE_TYPE.VIEW_PRODUCT_METRICS, token: null });
+    await onMessage({ type: MESSAGE_TYPE.VIEW_PRODUCT_METRICS, hasSession: false });
 
     expect(loginToast).toHaveBeenCalledTimes(1);
     expect(deps.handleViewProductMetrics).not.toHaveBeenCalled();

@@ -50,7 +50,7 @@ export function Complete({ p }: { p: ProductState }) {
       </div>
       <div className="metric">
         <span className="label">조회수</span>
-        <span className="value chip pv">{p.data?.pv.toLocaleString()}</span>
+        <span className="value chip pv">{p.data?.pv?.toLocaleString() ?? "-"}</span>
       </div>
       <div className="metric">
         <span className="label">
@@ -63,7 +63,7 @@ export function Complete({ p }: { p: ProductState }) {
           </span>
         </span>
         <span className="value chip sales">
-          {p.data?.sales.toLocaleString()}개
+          {p.data?.sales != null ? `${p.data.sales.toLocaleString()}개` : "-"}
         </span>
       </div>
       <div className="metric">

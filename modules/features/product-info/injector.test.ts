@@ -17,7 +17,7 @@ describe("injectProductInfoAfterHeader 매출 숨김/표시 렌더", () => {
 
     injectProductInfoAfterHeader({
       productId: "123",
-      salesLast28d: 10,
+      sales28d: 10,
       revenueHidden: true,
       totalSales: undefined,
     });
@@ -35,7 +35,7 @@ describe("injectProductInfoAfterHeader 매출 숨김/표시 렌더", () => {
 
     injectProductInfoAfterHeader({
       productId: "123",
-      salesLast28d: 10,
+      sales28d: 10,
       revenueHidden: false,
       totalSales: "16,000원",
     });
@@ -53,7 +53,7 @@ describe("injectProductInfoAfterHeader 매출 숨김/표시 렌더", () => {
 
     injectProductInfoAfterHeader({
       productId: "123",
-      salesLast28d: 10,
+      sales28d: 10,
       revenueHidden: false,
       totalSales: "16,000원",
       priceValidation: {
@@ -80,7 +80,7 @@ describe("injectProductInfoAfterHeader 매출 숨김 사유별 문구", () => {
 
     injectProductInfoAfterHeader({
       productId: "123",
-      salesLast28d: 10,
+      sales28d: 10,
       revenueHidden: true,
       revenueHiddenReason: "PRICE_DIFF",
     });
@@ -94,7 +94,7 @@ describe("injectProductInfoAfterHeader 매출 숨김 사유별 문구", () => {
 
     injectProductInfoAfterHeader({
       productId: "123",
-      salesLast28d: 10,
+      sales28d: 10,
       revenueHidden: true,
       revenueHiddenReason: "NO_DATA",
     });
@@ -105,13 +105,13 @@ describe("injectProductInfoAfterHeader 매출 숨김 사유별 문구", () => {
 });
 
 describe("injectProductInfoAfterHeader XSS 방어", () => {
-  it("brandName 에 마크업이 들어와도 실행 가능한 요소로 주입하지 않는다", () => {
+  it("브랜드에 마크업이 들어와도 실행 가능한 요소로 주입하지 않는다", () => {
     setupRoot();
 
     injectProductInfoAfterHeader({
       productId: "123",
-      brandName: '<img src=x onerror="alert(1)">',
-      salesLast28d: 10,
+      brand: '<img src=x onerror="alert(1)">',
+      sales28d: 10,
       revenueHidden: false,
       totalSales: "1,000원",
     });
@@ -128,5 +128,21 @@ describe("상세 로딩 배너 재시도 회차", () => {
     injectLoadingProductInfo(2);
 
     expect(document.querySelector(".ct-prodinfo")?.textContent).toContain("재시도 중 (2/10)");
+  });
+});
+
+describe("injectProductInfoAfterHeader 판매량 표기", () => {
+  it("sales28d 가 없으면 '-개' 가 아니라 단위 없는 '-' 를 렌더한다", () => {
+    setupRoot();
+    injectProductInfoAfterHeader({ productId: "1" });
+    const sales = document.querySelector(".ct-prodinfo .chip.sales");
+    expect(sales?.textContent).toBe("-");
+  });
+
+  it("sales28d 가 있으면 '개' 단위를 붙인다", () => {
+    setupRoot();
+    injectProductInfoAfterHeader({ productId: "1", sales28d: 1234 });
+    const sales = document.querySelector(".ct-prodinfo .chip.sales");
+    expect(sales?.textContent).toBe("1,234개");
   });
 });

@@ -1,4 +1,4 @@
-import type { CoupangProduct } from "@/types";
+import type { WingProxyItem } from "@/types";
 import {
   wingQueueClient,
   type WingRequestOptions,
@@ -13,14 +13,14 @@ import {
 export async function fetchProducts(
   keyword: string,
   opts?: WingRequestOptions,
-): Promise<CoupangProduct[]> {
+): Promise<WingProxyItem[]> {
   const response = await wingQueueClient.request(keyword, opts);
 
   if (!response.ok) {
     throw response;
   }
 
-  return (response.data?.result as unknown as CoupangProduct[]) || [];
+  return response.data?.items ?? [];
 }
 
 /**
@@ -32,11 +32,12 @@ export async function fetchProducts(
 export async function fetchSingleProduct(
   itemId: string,
   opts?: WingRequestOptions,
-): Promise<CoupangProduct> {
+): Promise<WingProxyItem> {
   const result = await fetchProducts(itemId, opts);
+  // 옵션 ID(iid)를 먼저 찾고, 없으면 상품 ID(pid)로 찾는다.
   const matched =
-    result.find((r) => String(r.itemId) === itemId) ||
-    result.find((r) => String(r.productId) === itemId);
+    result.find((r) => String(r.iid) === itemId) ||
+    result.find((r) => String(r.pid) === itemId);
 
   if (!matched) {
     throw {

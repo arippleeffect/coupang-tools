@@ -1,4 +1,3 @@
-import type { PreMatchingSearchResponse } from "@/types";
 import {
   BACKOFF_MS,
   CACHE_TTL_MS,
@@ -7,12 +6,14 @@ import {
   SEND_INTERVAL_MS,
 } from "./wing-queue-config";
 import {
+  isInstantOutcome,
   timeoutFailure,
   WING_MESSAGES,
   wingFailure,
   type QueueResult,
   type WingFailure,
   type WingOutcome,
+  type WingProxyResult,
   type WingQueueStatus,
 } from "./wing-queue-types";
 
@@ -48,6 +49,17 @@ export interface WingQueue {
   getPendingReqIds(owner: string): string[];
   subscribeStatus(fn: (owner: string) => void): () => void;
   subscribeWorkState(fn: (hasWork: boolean) => void): () => void;
+  /**
+   * 성공 결과 캐시를 비우고 세대를 올린다. 진행 · 대기 중인 옛 세대 항목은 그대로 끝나 대기자에게
+   * 결과를 전하지만 캐시에 남지 않고, 새 요청은 옛 항목에 합쳐지지 않는다(실행기가 라이선스 ·
+   * 세션 래치를 건 직후 — 그 실패를 대기자에게 그대로 전해야 할 때).
+   */
+  clearCache(): void;
+  /**
+   * 세션 · 라이선스 전환. clearCache 에 더해 옛 세대 진행 항목을 abort 하고 옛 세대 대기자에게
+   * CANCELLED 를 보낸다(옛 세션 결과를 화면에 그리지 않는다).
+   */
+  resetGeneration(): void;
 }
 
 type Waiter = {
@@ -59,6 +71,8 @@ type Waiter = {
 
 type Entry = {
   key: string;
+  /** 넣을 때의 세대. 세대가 바뀌면 새 요청이 합쳐지지 않고 결과도 캐시에 남지 않는다. */
+  generation: number;
   phase: "QUEUED" | "IN_FLIGHT";
   attempt: number;
   htmlResent: boolean;
@@ -107,6 +121,8 @@ export function createWingQueue({
   let timer: unknown = null;
   let activeRunId = 0;
   let runSeq = 0;
+  let inFlightController: AbortController | null = null;
+  let generation = 0;
 
   let pausedUntil = 0;
   let pauseEndPending = false;
@@ -114,7 +130,7 @@ export function createWingQueue({
   let limitWaitUntil = 0;
   let consecutiveBlocks = 0;
   let lastFinishedAt = -Infinity;
-  const cache = new Map<string, { data: PreMatchingSearchResponse; expiresAt: number }>();
+  const cache = new Map<string, { data: WingProxyResult; expiresAt: number }>();
 
   const statusSubs = new Set<(owner: string) => void>();
   const workSubs = new Set<(hasWork: boolean) => void>();
@@ -202,6 +218,7 @@ export function createWingQueue({
     const runId = ++runSeq;
     activeRunId = runId;
     const controller = new AbortController();
+    inFlightController = controller;
     const watchdog = setTimer(() => {
       controller.abort();
       finish(runId, watchdog, { kind: "error", failure: timeoutFailure() });
@@ -235,13 +252,15 @@ export function createWingQueue({
     clearTimer(watchdog);
     const entry = inFlight as Entry;
     inFlight = null;
+    inFlightController = null;
     scheduler = "IDLE";
 
     const fx = newEffects();
     try {
       handleOutcome(entry, outcome, fx);
     } finally {
-      lastFinishedAt = now();
+      // 래치 단락처럼 요청 없이 끝난 결과는 다음 전송 간격을 만들지 않는다.
+      if (!isInstantOutcome(outcome)) lastFinishedAt = now();
       pump(fx);
     }
     flush(fx);
@@ -255,11 +274,13 @@ export function createWingQueue({
     addLiveOwners(fx);
   }
 
-  function store(key: string, data: PreMatchingSearchResponse) {
+  function store(entry: Entry, data: WingProxyResult) {
+    consecutiveBlocks = 0;
+    // 옛 세대(세션 · 라이선스 전환 전) 결과는 캐시에 남기지 않는다.
+    if (entry.generation !== generation) return;
     const t = now();
     for (const [k, v] of cache) if (v.expiresAt < t) cache.delete(k);
-    cache.set(key, { data, expiresAt: t + CACHE_TTL_MS });
-    consecutiveBlocks = 0;
+    cache.set(entry.key, { data, expiresAt: t + CACHE_TTL_MS });
   }
 
   function requeueFront(entry: Entry) {
@@ -286,13 +307,13 @@ export function createWingQueue({
   function handleOutcome(entry: Entry, outcome: WingOutcome, fx: Effects) {
     if (entry.waiters.size === 0) {
       // 받을 대기자가 없어도 성공은 보관하고, 막힘 관측은 다른 요청에도 유효하므로 대기를 건다.
-      if (outcome.kind === "ok") store(entry.key, outcome.data);
+      if (outcome.kind === "ok") store(entry, outcome.data);
       else if (outcome.kind === "blocked") applyPause(fx);
       return;
     }
     switch (outcome.kind) {
       case "ok":
-        store(entry.key, outcome.data);
+        store(entry, outcome.data);
         settleAll(entry, { ok: true, data: outcome.data }, fx);
         return;
       case "error":
@@ -313,7 +334,7 @@ export function createWingQueue({
   }
 
   function findEntry(key: string): Entry | undefined {
-    return allEntries().find((entry) => entry.key === key);
+    return allEntries().find((entry) => entry.key === key && entry.generation === generation);
   }
 
   function liveWaitersOf(owner: string): Waiter[] {
@@ -349,6 +370,7 @@ export function createWingQueue({
       if (!entry) {
         entry = {
           key,
+          generation,
           phase: "QUEUED",
           attempt: 0,
           htmlResent: false,
@@ -426,6 +448,24 @@ export function createWingQueue({
       return () => {
         workSubs.delete(fn);
       };
+    },
+
+    clearCache() {
+      cache.clear();
+      generation += 1;
+    },
+
+    resetGeneration() {
+      cache.clear();
+      generation += 1;
+      const fx = newEffects();
+      const cancelled = wingFailure("CANCELLED", WING_MESSAGES.CANCELLED);
+      // 지금 있는 항목은 모두 옛 세대다. 진행 항목은 끊고, 대기 항목은 버린다.
+      inFlightController?.abort();
+      if (inFlight) settleAll(inFlight, cancelled, fx);
+      for (const entry of queued.splice(0)) settleAll(entry, cancelled, fx);
+      stopIfEmpty();
+      flush(fx);
     },
   };
 }
